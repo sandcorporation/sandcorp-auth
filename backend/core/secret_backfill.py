@@ -4,19 +4,19 @@ They read the old Fernet columns of the historical models and write the sealed o
 that was never sealed is the only one that has rows to fill (a new or empty one has none, so
 nothing here needs a key then). The columns left the models in #186 and go from the database in
 the release after; the sealed column is the one every other part of the app reads
-(`core.sealed_columns` checks it). Only counts and class names are ever printed or raised — no
-value, no key, no exception text (those can quote a token).
+(`core.sealed_columns` checks it). This module imports no app code, so later releases can
+change or drop that code without breaking `migrate` on an empty database. Only counts and class
+names are ever printed or raised — no value, no key, no exception text (those can quote a token).
 """
 
+import base64
 from collections.abc import Iterable
 from dataclasses import dataclass
 
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.db.models import Model
-
-from core.sealed_columns import kit_keys_error
-from services.crypto import pack
+from sandcorp_kit.core import crypto as kit_crypto
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,20 @@ class BackfillFailed(RuntimeError):
 
 def decrypt_legacy(token: bytes) -> bytes:
     return Fernet(settings.SIGNING_KEY_ENCRYPTION_KEY).decrypt(token)
+
+
+def pack(raw: bytes) -> str:
+    """The text the sealed column stores a binary secret as (a copy of `services.crypto.pack`, so
+    the migrations do not depend on app code that later releases change)."""
+    return base64.urlsafe_b64encode(raw).decode()
+
+
+def kit_keys_error() -> str | None:
+    try:
+        kit_crypto.seal("probe", "secret-backfill.probe")
+    except Exception as error:  # the kit raises KitConfigError, FeatureUnavailable…
+        return type(error).__name__
+    return None
 
 
 def _need_keys(column: Column) -> None:

@@ -45,10 +45,6 @@ class Tally:
         return self.empty + self.unopenable
 
 
-class KitKeysUnusable(RuntimeError):
-    """The kit's key bundle (`KIT_ENCRYPTION_KEYS`, `KIT_BLIND_INDEX_KEY`) cannot seal."""
-
-
 def kit_keys_error() -> str | None:
     """None when the kit can seal with the configured keys, else the class name of why not."""
     try:

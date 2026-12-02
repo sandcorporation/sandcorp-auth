@@ -150,8 +150,8 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
         help_text="켜면 대표 말고 일반 사용자(소셜 로그인 계정)도 이 클라이언트로 로그인한다. "
         "일반 사용자는 login·openid·profile·email 스코프만 받는다.",
     )
-    # user.deleted webhook (#39, ADR 0004): where to POST it, and the HMAC secret encrypted
-    # with SIGNING_KEY_ENCRYPTION_KEY (HMAC needs the secret itself, so it is not hashed).
+    # user.deleted webhook (#39, ADR 0004): where to POST it, and the HMAC secret sealed
+    # in `webhook_secret_sealed` (HMAC needs the secret itself, so it is not hashed).
     webhook_url = models.URLField(
         "웹훅 URL",
         max_length=500,

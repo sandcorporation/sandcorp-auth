@@ -3,7 +3,7 @@
 A stored secret (a signing private key, a TOTP secret, a webhook secret) lives in one column, an
 sandcorp-kit `EncryptedField` (AES-256-GCM, key bundle `KIT_ENCRYPTION_KEYS`). The column is a
 `SealedField`: loading a row does not open it, so a wrong key bundle stops only what needs the
-secret itself. `sealed_text` is what is assigned to it (the field seals on save); `open_sealed`
+secret itself. `pack` is what is assigned to it (the field seals on save); `open_sealed`
 is how it is read.
 """
 

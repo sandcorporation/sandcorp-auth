@@ -99,6 +99,25 @@ def test_the_fernet_columns_are_nullable_so_a_new_row_needs_no_value() -> None:
             assert next(c for c in columns if c.name == column).null_ok, column
 
 
+def test_a_row_the_previous_release_writes_is_inserted_and_read() -> None:
+    """The release before this one writes both columns (its models still have the Fernet one);
+    it keeps inserting and saving rows during a roll-over, and this release reads them."""
+    apps = historical(SEALED)
+    public = Ed25519PrivateKey.from_private_bytes(SEED).public_key().public_bytes_raw()
+    row = apps.get_model("oauth", "SigningKey").objects.create(
+        kid="previous-release",
+        public_key=b64url(public),
+        private_key_encrypted=fernet(SEED),
+        private_key_sealed=pack(SEED),
+        created_at="2026-01-01T00:00:00Z",
+        active=True,
+    )
+    row.created_at = "2026-01-02T00:00:00Z"
+    row.save()  # a whole-row save, Fernet column included
+
+    assert active_signing_key().private_key.private_bytes_raw() == SEED
+
+
 def test_new_secrets_are_sealed_and_read_back() -> None:
     key = create_signing_key()
     key.refresh_from_db()

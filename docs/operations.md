@@ -294,11 +294,13 @@ docker exec sandcorp-auth-web-1 python manage.py dumpdata --natural-foreign --in
 - **배포 뒤**: `docker exec -it sandcorp-auth-web-1 python manage.py secrets status` — **읽기만 한다.** 열마다 봉인된 행(`rows`)·비밀이 있어야 하는데 비어 있는 행(`empty`)·열 수 없는 행(`unopenable`)·옛 키로 봉인된 행(`stale_key`)과 키 id별 행 수를 본다. 비었거나 열 수 없는 행이 있으면 종료 코드 1.
 - `manage.py secrets reseal` — 옛 키로 봉인된 행을 현재 쓰기 키로 다시 봉인한다(키 회전). 열 수 없는 행은 다른 사본이 없어 세기만 한다(종료 코드 1). 몇 번 돌려도 같다.
 - **키 회전**: 새 키를 `KIT_ENCRYPTION_KEYS` **맨 앞**에 두고(옛 키는 뒤에 남긴다) web·worker를 다시 띄운 뒤 `secrets reseal`. `secrets status`에서 옛 키 id의 행이 0이 되면 옛 키를 묶음에서 뺀다. **경고**: 아직 쓰이는 키 id를 빼거나 값을 잘못 넣으면 그 비밀은 열 수 없다(서명 키라면 토큰 발급이 멈춘다) — `secrets status`에서 그 키 id가 0일 때만 뺀다.
-- **롤백(단계 1)**: 이전 이미지(#188, 두 열을 쓴다)로 돌려도 옛 열의 값이 그대로라 이미 있던 행은 읽힌다. 단계 1 이미지가 도는 동안 **새로 만든 행**(서명 키 회전·TOTP 재등록·웹훅 URL·비밀 설정)은 옛 열이 비어 있어 이전 이미지가 읽지 못한다(서명 키는 토큰 발급 오류, TOTP는 로그인 오류, 웹훅은 비밀을 새로 만든다). 그래서 단계 1 이미지가 도는 동안은 `signing_keys rotate`·`owner reset-totp`·`clients webhook`을 하지 않는다. 했다면 되돌린 뒤 같은 명령을 이전 이미지에서 한 번 더 한다(그 이미지가 두 열을 모두 쓴다). 마이그레이션 되돌림은 필요 없다.
+- **롤백(단계 1)**: 이전 이미지(#188, 두 열을 쓴다)로 돌려도 옛 열의 값이 그대로라 배포 이전부터 있던 행은 읽힌다. 마이그레이션 되돌림은 필요 없다. 단계 1 이미지는 **봉인 열만** 바꾸므로, 그 동안 아래를 했다면 옛 열이 비었거나 이전 값이라 이전 이미지가 틀리게 동작한다. 그래서 단계 1이 도는 동안은 `signing_keys rotate`·`owner reset-totp`(TOTP 재등록)·`clients webhook`(admin의 웹훅 설정·회전 포함)을 하지 않는다.
+  - **새 행**(서명 키 회전, TOTP 재등록, 웹훅을 처음 설정): 옛 열이 비어 있다. 서명 키는 토큰 발급 오류, TOTP는 로그인 오류다. 되돌린 뒤 이전 이미지에서 `signing_keys rotate`·`owner reset-totp`(다음 로그인에 다시 등록)를 한 번 더 한다(그 이미지가 두 열을 모두 쓴다).
+  - **웹훅 비밀을 바꾼 기존 클라이언트**(`--rotate-secret`, 또는 `--remove` 뒤 다시 `--url`): 옛 열에 **이전 비밀이 그대로 남아** 이전 이미지가 이전 비밀로 조용히 서명하고, 받는 쪽은 새 비밀이라 서명 검증이 실패한다(`user.deleted`·`user.merged`가 재시도 끝에 dead). 같은 `--url` 명령은 비밀을 새로 만들지 않아 고쳐지지 않는다. 되돌린 뒤 이전 이미지에서 `clients webhook --client-id=<id> --rotate-secret`을 하고 새 비밀을 사이트에 다시 전달한다. **그 전에는 이전 이미지의 `secrets reseal`을 돌지 않는다**(봉인 열의 새 비밀을 옛 열의 이전 비밀로 덮는다).
 
-**`SIGNING_KEY_ENCRYPTION_KEY`를 잃었을 때**: (#186 단계 1부터 서명 키는 이 키가 아니라 `KIT_ENCRYPTION_KEYS`로 풀린다. 이 절은 단계 2에서 그 기준으로 다시 쓴다.) DB의 서명 개인 키를 복호화할 수 없어 토큰 발급이 실패한다. 계정·클라이언트는 그대로이므로 새 키로 서명 키만 다시 만든다.
+**`SIGNING_KEY_ENCRYPTION_KEY`를 잃었을 때**: (#186 단계 1부터) 운영 중에는 영향이 없다 — 서명 키·TOTP·웹훅 비밀은 `KIT_ENCRYPTION_KEYS`의 봉인 열이고, 이 키는 옛 열을 읽는 채우기 마이그레이션(봉인 안 된 행이 있을 때만)에만 쓰인다. 서명 키를 회전하지 않는다. 아래 절차는 **`KIT_ENCRYPTION_KEYS`를 잃어** 봉인된 서명 개인 키를 열 수 없을 때의 것이다(단계 2에서 이 기준으로 다시 쓴다). 계정·클라이언트는 그대로이므로 새 키로 서명 키만 다시 만든다.
 
-1. 새 Fernet 키를 만들어 `.env`의 `SIGNING_KEY_ENCRYPTION_KEY`를 바꾸고 web을 다시 띄운다(Jenkins 재실행. 손으로 하려면 `ops/offhost-build.md`의 「이 저장소의 사정」대로 `AUTH_IMAGE`를 줘야 한다).
+1. 새 키 묶음을 만들어 `.env`의 `KIT_ENCRYPTION_KEYS`를 바꾸고 web·worker를 다시 띄운다(Jenkins 재실행. 손으로 하려면 `ops/offhost-build.md`의 「이 저장소의 사정」대로 `AUTH_IMAGE`를 줘야 한다).
 2. `manage signing_keys rotate` — 새 활성 키가 생기고 옛 키는 은퇴한다. 옛 키로 서명된 토큰은 어차피 검증할 수 없게 된 것이니 기다릴 것은 없다.
 3. 사이트는 모르는 `kid`를 만나면 JWKS를 다시 받으므로 따로 할 일은 없다. 이미 나간 액세스 토큰은 무효가 되고, 리프레시 토큰(DB 저장, 서명과 무관)은 그대로 쓸 수 있다.
 
