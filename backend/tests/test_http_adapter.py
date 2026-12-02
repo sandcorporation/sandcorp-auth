@@ -1,138 +1,154 @@
-"""The real HTTP adapter (`PinnedHttpsClient`) against a local plain-HTTP server: TLS is swapped
-for a pass-through wrapper that records the SNI name, so the test sees the connection is
-opened to the pinned address while SNI and `Host` stay the original host name, and the name is
-never resolved again. Certificate checking is pinned by asserting the default TLS context."""
+"""The real CIMD HTTP adapter (`KitHttpClient`) on the kit's outbound gate, run against the kit's
+`FakeNetwork` (no real network): the connection goes only to the address the caller checked,
+the name is never resolved again, SNI/`Host` stay the URL's host name, redirects are not
+followed, and a body over the limit is `DocumentTooLarge`."""
 
+import ipaddress
 import socket
 import ssl
-import threading
-from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from sandcorp_kit.core.outbound.testing import FakeNetwork
 
-from adapters.http import FetchError, PinnedHttpsClient
+from adapters.http import DocumentTooLarge, FetchError, KitHttpClient
 
-HOST = "app.example"  # never resolves: reaching the server proves the address was pinned
-
-
-class PassThroughTls:
-    """Stands in for `ssl.SSLContext`: no TLS, but records the SNI name it was given."""
-
-    def __init__(self) -> None:
-        self.server_hostnames: list[str | None] = []
-
-    def wrap_socket(self, sock: socket.socket, *, server_hostname: str | None) -> socket.socket:
-        self.server_hostnames.append(server_hostname)
-        return sock
+HOST = "app.example"
+ADDRESS = "93.184.215.14"
+URL = f"https://{HOST}/client.json?v=1"
 
 
-class Handler(BaseHTTPRequestHandler):
-    hosts: list[str | None] = []
-
-    def do_GET(self) -> None:
-        Handler.hosts.append(self.headers.get("Host"))
-        if self.path == "/redirect":
-            self.send_response(302)
-            self.send_header("Location", "http://127.0.0.1/client.json")
-            self.end_headers()
-            return
-        body = b"x" * 5000 if self.path == "/big" else b'{"ok": true}'
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "max-age=60")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, format: str, *args: object) -> None:
-        pass
+def make(net: FakeNetwork) -> KitHttpClient:
+    return KitHttpClient(network=net.network)
 
 
-@pytest.fixture
-def local_server() -> Iterator[int]:
-    Handler.hosts = []
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-    yield httpd.server_address[1]
-    httpd.shutdown()
-    httpd.server_close()
-
-
-@pytest.fixture
-def lookups(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Every host name passed to `socket.getaddrinfo` while the test runs."""
-    seen: list[str] = []
-    real = socket.getaddrinfo
-
-    def recording(host: str, *args: object, **kwargs: object) -> object:
-        seen.append(host)
-        return real(host, *args, **kwargs)  # type: ignore[arg-type]  # pass-through wrapper
-
-    monkeypatch.setattr(socket, "getaddrinfo", recording)
-    return seen
-
-
-def test_connects_to_the_pinned_address_with_original_sni_and_host(
-    local_server: int, lookups: list[str]
-) -> None:
-    tls = PassThroughTls()
-    client = PinnedHttpsClient(port=local_server, tls=tls)
-    fetched = client.fetch_json(
-        f"https://{HOST}/client.json?v=1", address="127.0.0.1", max_bytes=100, timeout=5
+def test_connects_to_the_pinned_address_with_original_name() -> None:
+    net = FakeNetwork({HOST: ["10.0.0.9"]})  # what DNS would say: never used
+    net.reply(
+        "https://app.example/client.json",
+        ip=ADDRESS,
+        body=b'{"ok": true}',
+        headers={"Content-Type": "application/json", "Cache-Control": "max-age=60"},
     )
+
+    fetched = make(net).fetch_json(URL, address=ADDRESS, max_bytes=100, timeout=5)
+
     assert fetched.status == 200
     assert fetched.body == b'{"ok": true}'
     assert fetched.headers["content-type"] == "application/json"
     assert fetched.headers["cache-control"] == "max-age=60"
-    assert tls.server_hostnames == [HOST]
-    assert Handler.hosts == [f"{HOST}:{local_server}"]  # port shown only when not 443
-    assert HOST not in lookups
+    assert [call.ip for call in net.calls] == [ADDRESS]
+    assert net.calls[0].host == HOST  # SNI, certificate name and Host
+    assert net.calls[0].port == 443
+    assert net.calls[0].target == "/client.json?v=1"
+    assert dict(net.calls[0].headers)["Accept"] == "application/json"
 
 
-def test_connect_uses_only_the_given_address(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, int]] = []
+def test_address_is_the_only_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    lookups: list[str] = []
 
-    def refuse(address: tuple[str, int], *args: object, **kwargs: object) -> socket.socket:
-        calls.append(address)
-        raise ConnectionRefusedError
+    def record(host: str, *args: object, **kwargs: object) -> list[object]:
+        lookups.append(host)
+        return []
 
-    monkeypatch.setattr(socket, "create_connection", refuse)
-    client = PinnedHttpsClient(tls=PassThroughTls())
-    with pytest.raises(FetchError):
-        client.fetch_json(
-            f"https://{HOST}/client.json", address="2001:db8::1", max_bytes=100, timeout=5
-        )
-    assert calls == [("2001:db8::1", 443)]
+    monkeypatch.setattr(socket, "getaddrinfo", record)
+    net = FakeNetwork({HOST: ["127.0.0.1"]})  # a rebinding answer, if anything asked DNS
+    net.reply("https://app.example/client.json", ip=ADDRESS, body=b"{}")
+
+    make(net).fetch_json(URL, address=ADDRESS, max_bytes=100, timeout=5)
+
+    assert net.resolved == []  # the kit's fake resolver was replaced by the checked address
+    assert lookups == []
+    assert net.connections == [ADDRESS]
 
 
-def test_redirects_are_not_followed(local_server: int) -> None:
-    client = PinnedHttpsClient(port=local_server, tls=PassThroughTls())
-    fetched = client.fetch_json(
-        f"https://{HOST}/redirect", address="127.0.0.1", max_bytes=100, timeout=5
+def test_connect_uses_an_ipv6_address_as_given() -> None:
+    v6 = "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
+    net = FakeNetwork()
+    net.reply("https://app.example/client.json", ip=v6, body=b"{}")
+
+    make(net).fetch_json(URL, address=v6, max_bytes=100, timeout=5)
+
+    assert [ipaddress.ip_address(call.ip) for call in net.calls] == [ipaddress.ip_address(v6)]
+
+
+def test_redirects_are_not_followed() -> None:
+    net = FakeNetwork()
+    net.reply(
+        "https://app.example/client.json",
+        ip=ADDRESS,
+        status=302,
+        headers={"Location": "https://127.0.0.1/client.json"},
+        body=b"moved",
     )
+
+    fetched = make(net).fetch_json(URL, address=ADDRESS, max_bytes=100, timeout=5)
+
     assert fetched.status == 302
     assert fetched.body == b""
-    assert Handler.hosts == [f"{HOST}:{local_server}"]  # port shown only when not 443
+    assert len(net.calls) == 1
 
 
-def test_reads_at_most_one_byte_over_the_limit(local_server: int) -> None:
-    client = PinnedHttpsClient(port=local_server, tls=PassThroughTls())
-    fetched = client.fetch_json(
-        f"https://{HOST}/big", address="127.0.0.1", max_bytes=100, timeout=5
-    )
-    assert len(fetched.body) == 101
+def test_non_success_status_has_no_body() -> None:
+    net = FakeNetwork()
+    net.reply("https://app.example/client.json", ip=ADDRESS, status=500, body=b"oops")
+
+    fetched = make(net).fetch_json(URL, address=ADDRESS, max_bytes=100, timeout=5)
+
+    assert (fetched.status, fetched.body) == (500, b"")
 
 
-def test_non_https_urls_are_refused() -> None:
-    client = PinnedHttpsClient(tls=PassThroughTls())
+def test_a_body_at_the_limit_is_read_and_one_byte_over_is_too_large() -> None:
+    net = FakeNetwork()
+    net.reply("https://app.example/client.json", ip=ADDRESS, body=b"x" * 100)
+    assert len(make(net).fetch_json(URL, address=ADDRESS, max_bytes=100, timeout=5).body) == 100
+
+    net.reply("https://app.example/client.json", ip=ADDRESS, body=b"x" * 101)
+    with pytest.raises(DocumentTooLarge):
+        make(net).fetch_json(URL, address=ADDRESS, max_bytes=100, timeout=5)
+
+
+def test_too_large_raises_document_too_large() -> None:
+    net = FakeNetwork()
+    net.reply("https://app.example/client.json", ip=ADDRESS, body=b"x" * 5000)
+
+    with pytest.raises(DocumentTooLarge) as caught:
+        make(net).fetch_json(URL, address=ADDRESS, max_bytes=100, timeout=5)
+
+    assert isinstance(caught.value, FetchError)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://app.example/client.json", "https://app.example:8443/client.json"],
+)
+def test_non_https_and_non_443_urls_are_refused_without_connecting(url: str) -> None:
+    net = FakeNetwork()
+    net.reply(url, ip=ADDRESS, body=b"{}")
+
     with pytest.raises(FetchError):
-        client.fetch_json(f"http://{HOST}/client.json", address="127.0.0.1", max_bytes=1, timeout=1)
+        make(net).fetch_json(url, address=ADDRESS, max_bytes=1, timeout=1)
+
+    assert net.calls == []
+
+
+def test_a_non_public_address_is_refused_even_if_the_caller_passes_it() -> None:
+    net = FakeNetwork()
+    net.reply("https://app.example/client.json", ip="127.0.0.1", body=b"{}")
+
+    with pytest.raises(FetchError):
+        make(net).fetch_json(URL, address="127.0.0.1", max_bytes=100, timeout=5)
+
+    assert net.calls == []
+
+
+def test_unreachable_server_is_a_fetch_error() -> None:
+    net = FakeNetwork()  # nothing answers at ADDRESS: connection refused
+
+    with pytest.raises(FetchError):
+        make(net).fetch_json(URL, address=ADDRESS, max_bytes=100, timeout=5)
 
 
 def test_default_tls_checks_the_certificate_against_the_host_name() -> None:
-    tls = PinnedHttpsClient().tls
-    assert isinstance(tls, ssl.SSLContext)
-    assert tls.check_hostname is True
-    assert tls.verify_mode == ssl.CERT_REQUIRED
+    context = KitHttpClient().network.connector.tls_context()  # type: ignore[attr-defined]
+    assert context.check_hostname is True
+    assert context.verify_mode == ssl.CERT_REQUIRED

@@ -475,3 +475,15 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 - **켜진 모듈**: `sandcorp_kit.core`(단일 테넌트, `SANDCORP_KIT = {"TENANCY": "single"}`). 새 테이블은 앱 라벨 `kit_core`로 추가된다(기존 테이블 무변경). `default` 테넌트 한 행은 키트가 처음 필요로 할 때 만든다.
 - **되돌리기**: 코드만 옛 이미지로 돌리면 된다(옛 코드는 새 테이블을 쓰지 않는다). 테이블까지 지우려면 `manage.py migrate kit_core zero` — Outbox 행이 없을 때만.
 - `/healthz`·`/readyz`는 아직 라우팅하지 않는다(워커가 뜨기 전이라 503이 된다). 컨테이너 상태 확인은 `/api/health` 그대로.
+
+### 웹훅 URL 점검(`webhooks check-urls`)
+
+웹훅 송신이 키트 외부 호출 관문으로 옮겨 가면 **https·443 포트·공인 주소**가 아닌 URL은 막힌다(사설망·루프백·443 아닌 포트는 새로 막히는 것). 옮기기 전에 운영에서 점검한다.
+
+```sh
+docker exec sandcorp-auth-web-1 python manage.py webhooks check-urls
+# <client_id>	OK
+# <client_id>	BLOCKED(port)        ← 이유: scheme · port · host · userinfo · private_address · dns
+```
+
+막히는 URL이 하나라도 있으면 종료 코드 1이다. 그 사이트의 웹훅 URL을 443 공인 주소로 옮긴 뒤(`clients webhook --client-id=<id> --url …`) 모두 `OK`가 될 때까지 다시 돌린다. 이 명령은 DNS 이름만 풀고 요청은 보내지 않는다.
