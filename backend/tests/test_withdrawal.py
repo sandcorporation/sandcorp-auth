@@ -4,7 +4,7 @@ personal data purged 30 days later, audit events kept a year."""
 import io
 import json
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -12,6 +12,8 @@ import pytest
 from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.test import Client
+from sandcorp_kit.core import outbox, worker
+from sandcorp_kit.core.models import Outbox
 
 from accounts.models import ExternalIdentity, Member, TermsAgreement
 from adapters.http import FetchError
@@ -20,7 +22,7 @@ from core.models import ThrottleCounter
 from oauth.models import Client as OAuthClient
 from oauth.models import Consent, RefreshTokenFamily, Resource, SigningKey, WebhookDelivery
 from services import audit, throttle
-from services.webhooks import MAX_ATTEMPTS, RETRY_DELAYS, deliver_due, set_webhook
+from services.webhooks import OUTBOX_TOPIC, set_webhook
 from services.withdrawal import CONFIRM_PHRASE, purge_withdrawn, withdraw_member
 from tests.conftest import (
     MEMBER_EMAIL,
@@ -84,6 +86,11 @@ def member_tokens(client: Client, app: OAuthClient) -> dict[str, str]:
     assert response.status_code == 200, response.content
     tokens: dict[str, str] = response.json()
     return tokens
+
+
+def send_due() -> worker.Tally:
+    """One round of the kit worker (what `kit_worker` / `webhooks deliver` run)."""
+    return worker.run_once("test")
 
 
 def withdraw(client: Client, phrase: str = CONFIRM_PHRASE) -> TestResponse:
@@ -224,22 +231,21 @@ def test_withdrawal_queues_user_deleted_for_consented_clients_with_a_webhook(
     withdraw(member_client)
     assert fake_webhooks.sent == []  # nothing is sent inside the request
 
-    delivery = WebhookDelivery.objects.get()
-    report = deliver_due()
-
-    assert report.delivered == 1
+    row = Outbox.objects.get(topic=OUTBOX_TOPIC)
+    assert not WebhookDelivery.objects.exists()  # nothing new goes to the old table
+    assert send_due().done == 1
     url, body, headers = fake_webhooks.sent[0]
     assert url == HOOK_URL
     event = json.loads(body)
     assert event == {
-        "id": delivery.event_id,
+        "id": row.idempotency_key,
         "type": "user.deleted",
         "sub": member.username,
         "occurred_at": "2026-01-01T00:00:00Z",
     }
     assert re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", event["id"])
     assert headers["X-Sandcorp-Event"] == "user.deleted"
-    assert headers["X-Sandcorp-Delivery"] == delivery.event_id
+    assert headers["X-Sandcorp-Delivery"] == row.idempotency_key
     verify, rejected = documented_verifier()
     now = frozen_clock.now().timestamp()
     assert verify(hook_secret, body, headers["X-Sandcorp-Signature"], now=now) == event
@@ -249,9 +255,10 @@ def test_withdrawal_queues_user_deleted_for_consented_clients_with_a_webhook(
         verify(hook_secret, body + b" ", headers["X-Sandcorp-Signature"], now=now)
     with pytest.raises(rejected):
         verify(hook_secret, body, headers["X-Sandcorp-Signature"], now=now + 301)
-    delivery.refresh_from_db()
-    assert delivery.delivered_at == frozen_clock.now() and delivery.attempts == 1
-    assert deliver_due().delivered == 0  # done is done
+    row.refresh_from_db()
+    assert row.status == Outbox.Status.DONE and row.attempts == 1
+    assert row.finished_at == frozen_clock.now()
+    assert send_due().rows == []  # done is done
 
 
 def test_only_clients_the_member_consented_to_and_that_have_a_webhook_are_told(
@@ -259,7 +266,7 @@ def test_only_clients_the_member_consented_to_and_that_have_a_webhook_are_told(
 ) -> None:
     set_webhook(cimd_client, url="https://elsewhere.example/hook", rotate_secret=False, actor="t")
     withdraw_member(member)  # no consent anywhere
-    assert not WebhookDelivery.objects.exists()
+    assert not Outbox.objects.filter(topic=OUTBOX_TOPIC).exists()
 
 
 def test_a_failed_delivery_is_retried_until_it_succeeds(
@@ -272,27 +279,28 @@ def test_a_failed_delivery_is_retried_until_it_succeeds(
     member_tokens(member_client, members_app)
     withdraw(member_client)
     fake_webhooks.answers = [500, FetchError("timed out")]
+    delays = [timedelta(minutes=m) for m in outbox.RETRY_MINUTES]
 
-    assert deliver_due().retrying == 1
-    delivery = WebhookDelivery.objects.get()
-    assert delivery.last_error == "status 500"
-    assert delivery.next_attempt_at == frozen_clock.now() + RETRY_DELAYS[0]
+    assert send_due().retried == 1
+    row = Outbox.objects.get(topic=OUTBOX_TOPIC)
+    assert row.last_error == "status 500"
+    assert row.due_at == frozen_clock.now() + delays[0]
 
-    frozen_clock.advance(RETRY_DELAYS[0].total_seconds() - 1)
-    assert deliver_due() == type(deliver_due())()  # not yet
+    frozen_clock.advance(delays[0].total_seconds() - 1)
+    assert send_due().rows == []  # not yet
     frozen_clock.advance(1)
-    assert deliver_due().retrying == 1
-    delivery.refresh_from_db()
-    assert delivery.last_error.startswith("fetch: timed out")
-    assert delivery.next_attempt_at == frozen_clock.now() + RETRY_DELAYS[1]
+    assert send_due().retried == 1
+    row.refresh_from_db()
+    assert row.last_error.startswith("fetch: timed out")
+    assert row.due_at == frozen_clock.now() + delays[1]
 
-    frozen_clock.advance(RETRY_DELAYS[1].total_seconds())
-    assert deliver_due().delivered == 1
+    frozen_clock.advance(delays[1].total_seconds())
+    assert send_due().done == 1
     assert len(fake_webhooks.sent) == 3
     bodies = {body for _, body, _ in fake_webhooks.sent}
     assert len(bodies) == 1  # the same event every time (the receiver drops repeats by id)
-    delivery.refresh_from_db()
-    assert delivery.attempts == 3 and delivery.last_error == ""
+    row.refresh_from_db()
+    assert row.status == Outbox.Status.DONE and row.attempts == 3
 
 
 def test_a_delivery_is_given_up_after_the_last_attempt(
@@ -310,16 +318,15 @@ def test_a_delivery_is_given_up_after_the_last_attempt(
         granted_at=frozen_clock.now(),
     )
     withdraw_member(member)
-    fake_webhooks.answers = [503] * MAX_ATTEMPTS
-    for delay in RETRY_DELAYS:
-        assert deliver_due().retrying == 1
-        frozen_clock.advance(delay.total_seconds())
-    assert deliver_due().gave_up == 1
-    delivery = WebhookDelivery.objects.get()
-    assert delivery.attempts == MAX_ATTEMPTS and delivery.gave_up_at is not None
-    assert delivery.next_attempt_at is None
+    fake_webhooks.answers = [503] * outbox.MAX_ATTEMPTS
+    for minutes in outbox.RETRY_MINUTES:
+        assert send_due().retried == 1
+        frozen_clock.advance(minutes * 60)
+    assert send_due().dead == 1
+    row = Outbox.objects.get(topic=OUTBOX_TOPIC)
+    assert row.attempts == outbox.MAX_ATTEMPTS and row.status == Outbox.Status.DEAD
     frozen_clock.advance(timedelta(days=7).total_seconds())
-    assert deliver_due().gave_up == 0
+    assert send_due().rows == []
 
 
 def _portfolio() -> Resource:
@@ -339,10 +346,14 @@ def test_webhooks_command_delivers(
     withdraw_member(member)
     out = io.StringIO()
     call_command("webhooks", "list", stdout=out)
-    assert "user.deleted" in out.getvalue()
+    assert "user.deleted" in out.getvalue() and out.getvalue().startswith("outbox\t")
     out = io.StringIO()
     call_command("webhooks", "deliver", stdout=out)
-    assert out.getvalue().strip() == "delivered=1 retrying=0 gave_up=0"
+    assert out.getvalue().strip() == (
+        "delivered=0 retrying=0 gave_up=0 outbox_done=1 outbox_retried=0 outbox_dead=0 "
+        "outbox_unknown=0"
+    )
+    assert len(fake_webhooks.sent) == 1
 
 
 def test_clients_webhook_command(members_app: OAuthClient) -> None:
@@ -444,21 +455,97 @@ def test_idle_request_limit_counters_are_deleted(db: None, frozen_clock: FrozenC
     assert list(ThrottleCounter.objects.values_list("key", flat=True)) == ["login:ip:203.0.113.10"]
 
 
-def test_finished_deliveries_go_30_days_later(
-    member: User, members_app: OAuthClient, hook_secret: str, frozen_clock: FrozenClock
-) -> None:
+def withdrawn_with_webhook(member: User, app: OAuthClient, frozen_clock: FrozenClock) -> None:
     Consent.objects.create(
         user=member,
-        client=members_app,
+        client=app,
         resource=_portfolio(),
         scopes=["login"],
         granted_at=frozen_clock.now(),
     )
     withdraw_member(member)
-    deliver_due()
+
+
+def test_finished_deliveries_go_30_days_later(
+    member: User, members_app: OAuthClient, hook_secret: str, frozen_clock: FrozenClock
+) -> None:
+    """The old table's rows keep their 30-day rule (no change)."""
+    withdrawn_with_webhook(member, members_app, frozen_clock)
+    old = WebhookDelivery.objects.create(
+        event_id="01LEGACY0000000000000000AD",
+        client=members_app,
+        event_type="user.deleted",
+        body="{}",
+        created_at=frozen_clock.now(),
+        delivered_at=frozen_clock.now(),
+    )
     frozen_clock.advance(timedelta(days=30).total_seconds())
     assert purge_withdrawn().webhook_deliveries == 1
-    assert not WebhookDelivery.objects.exists()
+    assert not WebhookDelivery.objects.filter(pk=old.pk).exists()
+
+
+def test_purge_removes_finished_outbox_webhook_rows_after_30_days(
+    member: User, members_app: OAuthClient, hook_secret: str, frozen_clock: FrozenClock
+) -> None:
+    withdrawn_with_webhook(member, members_app, frozen_clock)
+    done = Outbox.objects.get(topic=OUTBOX_TOPIC)
+    assert send_due().done == 1
+    dead = enqueue_extra("dead", members_app)
+    unknown = enqueue_extra("unknown", members_app)
+    for row, status in ((dead, Outbox.Status.DEAD), (unknown, Outbox.Status.UNKNOWN)):
+        Outbox.objects.filter(pk=row.pk).update(status=status, finished_at=frozen_clock.now())
+
+    frozen_clock.advance(timedelta(days=30).total_seconds() - 1)
+    assert purge_withdrawn().webhook_outbox == 0  # not yet
+    frozen_clock.advance(1)
+    report = purge_withdrawn()
+
+    assert report.webhook_outbox == 3
+    assert not Outbox.objects.filter(pk__in=[done.pk, dead.pk, unknown.pk]).exists()
+
+
+def enqueue_extra(sub: str, app: OAuthClient) -> Outbox:
+    from services.webhooks import enqueue_user_deleted
+
+    before = set(Outbox.objects.values_list("pk", flat=True))
+    enqueue_user_deleted(sub, datetime(2026, 1, 1, tzinfo=UTC), [app])
+    return Outbox.objects.exclude(pk__in=before).get()
+
+
+def test_purge_keeps_pending_outbox_rows(
+    member: User, members_app: OAuthClient, hook_secret: str, frozen_clock: FrozenClock
+) -> None:
+    withdrawn_with_webhook(member, members_app, frozen_clock)  # pending, never sent
+    sending = enqueue_extra("sending", members_app)
+    Outbox.objects.filter(pk=sending.pk).update(status=Outbox.Status.SENDING)
+    other = Outbox.objects.create(
+        topic="other.topic",
+        payload={},
+        idempotency_key="x",
+        due_at=frozen_clock.now(),
+        created_at=frozen_clock.now(),
+        status=Outbox.Status.DONE,
+        finished_at=frozen_clock.now(),
+    )
+
+    frozen_clock.advance(timedelta(days=90).total_seconds())
+    assert purge_withdrawn().webhook_outbox == 0
+
+    assert Outbox.objects.filter(topic=OUTBOX_TOPIC).count() == 2
+    assert Outbox.objects.filter(pk=other.pk).exists()  # another topic is not ours to delete
+
+
+def test_purge_dry_run_counts_outbox(
+    member: User, members_app: OAuthClient, hook_secret: str, frozen_clock: FrozenClock
+) -> None:
+    withdrawn_with_webhook(member, members_app, frozen_clock)
+    assert send_due().done == 1
+    frozen_clock.advance(timedelta(days=30).total_seconds())
+
+    assert purge_withdrawn(dry_run=True).webhook_outbox == 1
+    assert Outbox.objects.filter(topic=OUTBOX_TOPIC).count() == 1
+    assert purge_withdrawn().webhook_outbox == 1
+    assert not Outbox.objects.filter(topic=OUTBOX_TOPIC).exists()
 
 
 def test_members_purge_command(member: User, frozen_clock: FrozenClock) -> None:

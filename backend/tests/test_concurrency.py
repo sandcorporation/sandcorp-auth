@@ -24,11 +24,13 @@ import pytest
 from django.contrib.auth.models import User
 from django.db import IntegrityError, connection
 from django.test import Client
+from sandcorp_kit.core import worker as kit_worker
+from sandcorp_kit.core.models import Outbox
 
 from accounts.models import ExternalIdentity
 from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
-from oauth.models import Consent, RefreshTokenFamily, Resource, SigningKey, WebhookDelivery
+from oauth.models import Consent, RefreshTokenFamily, Resource, SigningKey
 from oauth.tokens import live_family
 from services import audit, throttle
 from services.consents import revoke_consent
@@ -36,7 +38,7 @@ from services.members import ExternalProfile, IdentityTaken, create_member
 from services.merge import merge_member_into_owner
 from services.signing import ActiveSigningKeyExists, create_signing_key
 from services.social import SignInResult, link_identity, sign_in, unlink_identity
-from services.webhooks import deliver_due, set_webhook
+from services.webhooks import OUTBOX_TOPIC, set_webhook
 from services.withdrawal import withdraw_member
 from tests.conftest import (
     PORTFOLIO,
@@ -268,10 +270,11 @@ def test_concurrent_withdrawals_withdraw_once_and_queue_one_webhook(
 
     assert results.count(True) == 1 and results.count(False) == THREADS - 1, results
     assert AuditEvent.objects.filter(kind=audit.MEMBER_WITHDRAWN).count() == 1
-    assert WebhookDelivery.objects.count() == 1
+    assert Outbox.objects.filter(topic=OUTBOX_TOPIC).count() == 1
 
-    reports = race(deliver_due)
-    assert sum(r.delivered for r in reports if not isinstance(r, BaseException)) == 1, reports
+    # Several kit workers at once: the row is picked (SKIP LOCKED) and sent by exactly one.
+    tallies = race(lambda: kit_worker.run_once("race"))
+    assert sum(t.done for t in tallies if not isinstance(t, BaseException)) == 1, tallies
     assert len(fake_webhooks.sent) == 1
 
 
