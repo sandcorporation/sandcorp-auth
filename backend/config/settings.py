@@ -101,6 +101,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # sandcorp-kit (django/ package of github.com/sandcorporation/sandcorp-kit). Only the core
 # module is on; /healthz and /readyz are not routed until the worker runs (#170).
 SANDCORP_KIT = {"TENANCY": "single"}
+# The kit's system check `kit_core.E141` wants the default mail connection to be its guard. This
+# server sends no mail; the guard wraps Django's default SMTP backend (`SANDCORP_KIT["EMAIL_BACKEND"]`).
+EMAIL_BACKEND = "sandcorp_kit.core.mail.GuardedBackend"
 
 LANGUAGE_CODE = "ko-kr"
 TIME_ZONE = "Asia/Seoul"

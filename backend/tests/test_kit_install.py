@@ -4,6 +4,7 @@ import json
 
 import pytest
 from django.apps import apps
+from django.core.management import call_command
 from django.db import connection
 from django.test import Client
 
@@ -54,3 +55,9 @@ def test_health_endpoint_unchanged(client: Client, frozen_clock: FrozenClock) ->
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "db": "ok", "time": "2026-01-01T00:00:00Z"}
+
+
+def test_system_checks_pass() -> None:
+    # `manage.py check` (and so `migrate`/`runserver`) refuses to run on a kit setting error such as
+    # the mail guard (`kit_core.E141`); pytest does not run the checks on its own.
+    call_command("check")
