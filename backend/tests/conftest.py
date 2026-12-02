@@ -30,7 +30,7 @@ from jwt.algorithms import RSAAlgorithm
 
 from accounts.models import TermsDocument
 from adapters.clock import set_clock
-from adapters.http import FetchedDocument, FetchError, set_http_client
+from adapters.http import DocumentTooLarge, FetchedDocument, FetchError, set_http_client
 from adapters.randomness import set_randomness
 from adapters.social_http import set_provider_http
 from adapters.webhook_http import set_webhook_http
@@ -235,7 +235,9 @@ class FakeHttp:
         if url not in self.documents:
             raise FetchError(f"no fake document at {url}")
         document = self.documents[url]
-        return FetchedDocument(document.status, document.headers, document.body[: max_bytes + 1])
+        if len(document.body) > max_bytes:  # like the real adapter (the kit refuses the body)
+            raise DocumentTooLarge("document too large")
+        return FetchedDocument(document.status, document.headers, document.body)
 
 
 @pytest.fixture

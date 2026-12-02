@@ -1,0 +1,17 @@
+{
+  "source": "https://developers.google.com/identity/openid-connect/openid-connect#an-id-tokens-payload",
+  "note": "aud·azp·sub·email·nonce·iat·exp 는 가짜 제공자가 시도마다 채운다. at_hash 는 뺀다(검증하지 않는다)",
+  "claims": {
+    "iss": "https://accounts.google.com",
+    "azp": "1234987819200.apps.googleusercontent.com",
+    "aud": "1234987819200.apps.googleusercontent.com",
+    "sub": "10769150350006150715113082367",
+    "hd": "example.com",
+    "email": "jsmith@example.com",
+    "email_verified": true,
+    "iat": 1353601026,
+    "exp": 1353604926,
+    "nonce": "0394852-3190485-2490358",
+    "name": "가상 사용자"
+  }
+}

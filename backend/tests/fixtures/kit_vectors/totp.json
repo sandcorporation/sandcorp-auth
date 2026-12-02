@@ -1,0 +1,23 @@
+{
+  "vector": "auth/totp",
+  "spec": "spec/modules/auth.md#totp",
+  "description": "TOTP(RFC 6238 SHA-1, 30초, 6자리) 코드와 칸 받기 규칙. 코드 값은 RFC 6238 부록 B 의 8자리 값의 끝 6자리.",
+  "fixtures": {
+    "secret_ascii": "12345678901234567890",
+    "secret_base32": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+  },
+  "cases": [
+    { "name": "rfc_t59", "op": "code", "unix": 59, "expect": { "code": "287082" } },
+    { "name": "rfc_t1111111109", "op": "code", "unix": 1111111109, "expect": { "code": "081804" } },
+    { "name": "rfc_t1111111111", "op": "code", "unix": 1111111111, "expect": { "code": "050471" } },
+    { "name": "rfc_t1234567890", "op": "code", "unix": 1234567890, "expect": { "code": "005924" } },
+    { "name": "rfc_t2000000000", "op": "code", "unix": 2000000000, "expect": { "code": "279037" } },
+    { "name": "rfc_t20000000000", "op": "code", "unix": 20000000000, "expect": { "code": "353130" } },
+    { "name": "accept_same_step", "op": "match", "unix": 1111111109, "code": "081804", "last_step": -1, "expect": { "step": 37037036 } },
+    { "name": "accept_previous_step", "op": "match", "unix": 1111111111, "code": "081804", "last_step": -1, "expect": { "step": 37037036 } },
+    { "name": "reject_used_step", "op": "match", "unix": 1111111109, "code": "081804", "last_step": 37037036, "expect": { "step": null } },
+    { "name": "reject_two_steps_away", "op": "match", "unix": 1111111169, "code": "081804", "last_step": -1, "expect": { "step": null } },
+    { "name": "reject_short_code", "op": "match", "unix": 1111111109, "code": "81804", "last_step": -1, "expect": { "step": null } },
+    { "name": "reject_non_digits", "op": "match", "unix": 1111111109, "code": "08180a", "last_step": -1, "expect": { "step": null } }
+  ]
+}

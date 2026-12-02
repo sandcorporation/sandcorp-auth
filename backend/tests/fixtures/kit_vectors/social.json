@@ -1,0 +1,845 @@
+{
+  "vector": "auth/social",
+  "spec": "spec/modules/auth.md#소셜-로그인",
+  "description": "소셜 로그인 콜백 — 제공자 셋(녹화 고정본 재생)의 성공과 단계별 거부",
+  "fixtures": {
+    "users": {
+      "kim": {
+        "email": "kim@example.test"
+      }
+    },
+    "identities": {
+      "google": {
+        "kim": "g-kim"
+      },
+      "kakao": {
+        "kim": "1001"
+      },
+      "naver": {
+        "kim": "n-kim"
+      }
+    },
+    "subs": {
+      "google": {
+        "kim": "g-kim",
+        "stranger": "g-stranger"
+      },
+      "kakao": {
+        "kim": "1001",
+        "stranger": "1999"
+      },
+      "naver": {
+        "kim": "n-kim",
+        "stranger": "n-stranger"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "google_linked_user_signs_in",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {},
+      "expect": {
+        "status": 200,
+        "error": null,
+        "reason": null,
+        "signed_in": true
+      }
+    },
+    {
+      "name": "google_state_mismatch",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "callback_state": "forged"
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "state",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_no_attempt_in_session",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "drop_attempt": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "state",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_attempt_older_than_600s",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "advance": 601
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "expired",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_user_denied",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "deny": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "denied",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_no_code",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "drop_code": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_code_reused",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "replay_code": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_token_endpoint_500",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "token_status": 500
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_network_down",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "network_down": true
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_token_type_not_bearer",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "token_body": {
+            "token_type": "mac"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_no_access_token",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "token_body": {
+            "access_token": null
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_unlinked_identity",
+      "provider": "google",
+      "as": "stranger",
+      "tamper": {},
+      "expect": {
+        "status": 401,
+        "error": "identity_not_linked",
+        "reason": null,
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_linked_user_signs_in",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {},
+      "expect": {
+        "status": 200,
+        "error": null,
+        "reason": null,
+        "signed_in": true
+      }
+    },
+    {
+      "name": "kakao_state_mismatch",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "callback_state": "forged"
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "state",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_no_attempt_in_session",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "drop_attempt": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "state",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_attempt_older_than_600s",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "advance": 601
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "expired",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_user_denied",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "deny": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "denied",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_no_code",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "drop_code": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_code_reused",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "replay_code": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_token_endpoint_500",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "token_status": 500
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_network_down",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "network_down": true
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_token_type_not_bearer",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "token_body": {
+            "token_type": "mac"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_no_access_token",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "token_body": {
+            "access_token": null
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_unlinked_identity",
+      "provider": "kakao",
+      "as": "stranger",
+      "tamper": {},
+      "expect": {
+        "status": 401,
+        "error": "identity_not_linked",
+        "reason": null,
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_linked_user_signs_in",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {},
+      "expect": {
+        "status": 200,
+        "error": null,
+        "reason": null,
+        "signed_in": true
+      }
+    },
+    {
+      "name": "naver_state_mismatch",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "callback_state": "forged"
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "state",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_no_attempt_in_session",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "drop_attempt": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "state",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_attempt_older_than_600s",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "advance": 601
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "expired",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_user_denied",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "deny": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "denied",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_no_code",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "drop_code": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_code_reused",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "replay_code": true
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_token_endpoint_500",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "token_status": 500
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_network_down",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "network_down": true
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_token_type_not_bearer",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "token_body": {
+            "token_type": "mac"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_no_access_token",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "token_body": {
+            "access_token": null
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_unlinked_identity",
+      "provider": "naver",
+      "as": "stranger",
+      "tamper": {},
+      "expect": {
+        "status": 401,
+        "error": "identity_not_linked",
+        "reason": null,
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_wrong_code_verifier",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "session_verifier": "wrong"
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_wrong_code_verifier",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "session_verifier": "wrong"
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "exchange",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_no_id_token",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "token_body": {
+            "id_token": null
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "token",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_id_token_wrong_aud",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "id_token": {
+            "aud": "other-client",
+            "azp": null
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "token",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_id_token_wrong_azp",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "id_token": {
+            "azp": "other-client"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "token",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_id_token_wrong_iss",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "id_token": {
+            "iss": "https://evil.example"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "token",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_id_token_wrong_nonce",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "id_token": {
+            "nonce": "other"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "token",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_id_token_no_nonce",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "id_token": {
+            "nonce": null
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "token",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_id_token_expired",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "id_token_exp_offset": -31
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "token",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_id_token_within_leeway",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "id_token_exp_offset": -29
+        }
+      },
+      "expect": {
+        "status": 200,
+        "error": null,
+        "reason": null,
+        "signed_in": true
+      }
+    },
+    {
+      "name": "google_id_token_hs256",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "id_token_alg": "HS256"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "token",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "google_id_token_issuer_without_scheme",
+      "provider": "google",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "id_token": {
+            "iss": "accounts.google.com"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "error": null,
+        "reason": null,
+        "signed_in": true
+      }
+    },
+    {
+      "name": "kakao_profile_401",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "userinfo_status": 401
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "profile",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "kakao_profile_without_id",
+      "provider": "kakao",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "userinfo_body": {
+            "kakao_account": {}
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "profile",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_resultcode_not_00",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "userinfo_body": {
+            "resultcode": "024",
+            "message": "Authentication failed"
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "profile",
+        "signed_in": false
+      }
+    },
+    {
+      "name": "naver_profile_without_id",
+      "provider": "naver",
+      "as": "kim",
+      "tamper": {
+        "fake": {
+          "userinfo_body": {
+            "resultcode": "00",
+            "message": "success",
+            "response": {
+              "email": "x@example.test"
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "social_login_failed",
+        "reason": "profile",
+        "signed_in": false
+      }
+    }
+  ]
+}

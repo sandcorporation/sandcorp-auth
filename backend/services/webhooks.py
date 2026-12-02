@@ -24,9 +24,10 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.db import transaction
 from django.db.models import F
+from sandcorp_kit.core.outbound import OutboundFailed, OutboundRefused, check, parse
 
 from adapters.clock import get_clock
-from adapters.http import FetchError
+from adapters.http import FetchError, get_http_client
 from adapters.randomness import get_randomness
 from adapters.webhook_http import get_webhook_http
 from oauth.models import Client, WebhookDelivery
@@ -96,6 +97,30 @@ def set_webhook(
             detail={"url": client.webhook_url, "new_signing_key": secret is not None},
         )
     return secret
+
+
+def blocked_reason(url: str) -> str | None:
+    """Why the kit's outbound gate would not send to `url`, or None when it would: https on port
+    443, a clean host name, every address the name resolves to public. `webhooks check-urls`
+    runs this over every configured client before webhooks move to the gate."""
+    try:
+        parsed = parse(url)
+        if parsed.scheme != "https":
+            return "scheme"
+        if parsed.port != 443:
+            return "port"
+        if parsed.literal is not None:
+            answer = [str(parsed.literal)]
+        else:
+            answer = get_http_client().resolve(parsed.host)
+        check(answer)
+    except OutboundRefused as refused:
+        return refused.reason
+    except OutboundFailed:  # an empty answer
+        return "dns"
+    except FetchError:  # the name does not resolve
+        return "dns"
+    return None
 
 
 def webhook_secret(client: Client) -> str | None:

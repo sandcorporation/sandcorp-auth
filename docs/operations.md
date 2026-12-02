@@ -413,6 +413,7 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 ```
 
 - `webhooks deliver`는 보낼 때가 된 전송만 보낸다(한 번에 100건). 겹쳐 돌아도 한 전송을 두 번 보내지 않는다. 실패하면 5분·15분·1시간·3시간·6시간·12시간·24시간 뒤 다시 보내고, 8번째도 실패하면 포기한다. 포기한 것은 `webhooks list`에서 `gave_up`으로 보이며, 사이트 쪽을 고친 뒤 필요하면 사이트에 직접 알린다(다시 넣는 명령은 없다).
+- `members purge`는 키트 주기 작업 `auth.members_purge`(매일 04:10 KST, `core/jobs.py`)로도 등록돼 있다(#167). 그 작업은 키트 워커(`kit_worker`)가 돌리므로 **워커 컨테이너가 뜨기 전에는 안 돌고 위 호스트 cron이 그대로 정리한다**. 둘이 같이 돌아도 같은 함수라 나중 쪽은 지울 것이 없다. 등록·이력 보기: `python manage.py kit_jobs list|history`, 지금 한 회차: `kit_jobs run auth.members_purge`. 요 줄의 호스트 cron은 워커가 뜨고 확인된 뒤 지운다.
 - `members purge`는 몇 번 돌려도 같다. 먼저 `--dry-run`으로 대상(`sub` 목록·건수)을 볼 수 있다. cron을 며칠 놓쳐도 다음 실행이 밀린 것을 지운다 — 다만 약관이 「30일 뒤 삭제」라 하루 넘게 놓치지 않게 로그를 본다.
 
 ### 웹훅 붙이기(사이트마다)
@@ -466,3 +467,24 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 - 「최근」은 그 세션이 비밀번호+TOTP를 거친 뒤 `SESSION_AGE_SECONDS`(기본 7일) 안. 소셜 로그인은 이 표시를 지운다. 배포 직후에는 기존 세션에 표시가 없으므로 관리 화면에서 한 번 더 비밀번호+TOTP를 묻는다.
 - 소셜 세션 코드로 받은 리프레시 토큰은 갱신해도 `amr: ["fed"]`이고, 클라이언트가 더는 일반 사용자를 받지 않으면 `/token`에서 `invalid_grant`.
 
+
+## 14. sandcorp-kit(공용 Django 키트, #163)
+
+인프라 조각(시각·난수·외부 호출 관문·주기 작업)만 키트 `sandcorp-kit`이 맡는다. 인가 서버·계정·토큰·서명·요청 제한은 이 앱 것 그대로다.
+
+- **의존**: `backend/pyproject.toml`의 `[tool.uv.sources]`가 공개 저장소 `sandcorporation/sandcorp-kit`의 `django/` 하위 패키지를 https git으로 받는다(자격증명·build-args 없음). 판은 키트 태그 `django-vX.Y.Z`(지금 `django-v0.1.0`)로 고정한다. 이미지 build 단계에만 `git`이 들어간다(runtime 이미지에는 없다).
+- **켜진 모듈**: `sandcorp_kit.core`·`sandcorp_kit.jobs`(주기 작업, 새 테이블 `kit_jobs_*`; 웹훅 전송은 jobs에 없다)(단일 테넌트, `SANDCORP_KIT = {"TENANCY": "single"}`). 새 테이블은 앱 라벨 `kit_core`로 추가된다(기존 테이블 무변경). `default` 테넌트 한 행은 키트가 처음 필요로 할 때 만든다.
+- **되돌리기**: 코드만 옛 이미지로 돌리면 된다(옛 코드는 새 테이블을 쓰지 않는다). 테이블까지 지우려면 `manage.py migrate kit_core zero` — Outbox 행이 없을 때만.
+- `/healthz`·`/readyz`는 아직 라우팅하지 않는다(워커가 뜨기 전이라 503이 된다). 컨테이너 상태 확인은 `/api/health` 그대로.
+
+### 웹훅 URL 점검(`webhooks check-urls`)
+
+웹훅 송신이 키트 외부 호출 관문으로 옮겨 가면 **https·443 포트·공인 주소**가 아닌 URL은 막힌다(사설망·루프백·443 아닌 포트는 새로 막히는 것). 옮기기 전에 운영에서 점검한다.
+
+```sh
+docker exec sandcorp-auth-web-1 python manage.py webhooks check-urls
+# <client_id>	OK
+# <client_id>	BLOCKED(port)        ← 이유: scheme · port · host · userinfo · private_address · dns
+```
+
+막히는 URL이 하나라도 있으면 종료 코드 1이다. 그 사이트의 웹훅 URL을 443 공인 주소로 옮긴 뒤(`clients webhook --client-id=<id> --url …`) 모두 `OK`가 될 때까지 다시 돌린다. 이 명령은 DNS 이름만 풀고 요청은 보내지 않는다.

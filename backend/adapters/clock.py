@@ -2,10 +2,16 @@
 
 Services call `get_clock().now()` instead of `datetime.now()` so tests can freeze time
 (tests/conftest.py `frozen_clock`). `now()` is always timezone-aware UTC.
+
+The system clock is the kit's (`sandcorp_kit.core.clock.now`, #165), so a kit `use_clock(...)`
+and this adapter read the same time; `set_clock()` (the app's own override) still wins for
+`get_clock()` callers.
 """
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Protocol
+
+from sandcorp_kit.core import clock as kit_clock
 
 
 class Clock(Protocol):
@@ -14,7 +20,7 @@ class Clock(Protocol):
 
 class SystemClock:
     def now(self) -> datetime:
-        return datetime.now(UTC)
+        return kit_clock.now()
 
 
 _clock: Clock = SystemClock()

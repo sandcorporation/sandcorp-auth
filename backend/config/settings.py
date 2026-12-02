@@ -32,6 +32,10 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    # sandcorp-kit (#164): core only — the auth server itself (tokens, accounts, throttling)
+    # stays this app's own. Single-tenant: one `default` tenant row, created on migrate.
+    "sandcorp_kit.core",
+    "sandcorp_kit.jobs",  # after core; its runner is a step of `kit_worker` (#167)
     "core",
     "accounts",
     "oauth",
@@ -93,6 +97,14 @@ DATABASES = {
 SILENCED_SYSTEM_CHECKS = ["mysql.W003"]
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# sandcorp-kit (django/ package of github.com/sandcorporation/sandcorp-kit). Only the core
+# module is on; /healthz and /readyz are not routed until the worker runs (#170).
+SANDCORP_KIT = {"TENANCY": "single"}
+# The kit's system check `kit_core.E141` wants the default mail connection to be its guard. This
+# server sends no mail; the guard wraps Django's default SMTP backend
+# (`SANDCORP_KIT["EMAIL_BACKEND"]`).
+MAILERS = {"default": {"BACKEND": "sandcorp_kit.core.mail.GuardedBackend"}}
 
 LANGUAGE_CODE = "ko-kr"
 TIME_ZONE = "Asia/Seoul"

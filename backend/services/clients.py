@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from django.db import IntegrityError, transaction
 
 from adapters.clock import get_clock
-from adapters.http import FetchError, get_http_client
+from adapters.http import DocumentTooLarge, FetchError, get_http_client
 from oauth.models import Client
 from services import audit
 from services.redirect_uris import valid_redirect_uri
@@ -133,6 +133,8 @@ def _fetch_and_store(url: str, client: Client | None) -> Client:
         fetched = get_http_client().fetch_json(
             url, address=address, max_bytes=MAX_DOCUMENT_BYTES, timeout=FETCH_TIMEOUT_SECONDS
         )
+    except DocumentTooLarge as error:
+        raise CimdRejected("document too large") from error
     except FetchError as error:
         raise CimdRejected("fetch failed") from error
     if fetched.status != 200:

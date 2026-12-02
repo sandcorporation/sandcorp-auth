@@ -16,6 +16,7 @@ dependencies = [
     "authlib>=1.9.1,<1.10",
     "mysqlclient>=2.3.0",
     "sentry-sdk[django]>=2.74.0",
+    "sandcorp-kit",
 ]
 
 [dependency-groups]
@@ -30,6 +31,10 @@ dev = [
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+# 키트는 공개 저장소의 django/ 하위 패키지다. 판은 태그 django-vX.Y.Z로 고정한다.
+sandcorp-kit = { git = "https://github.com/sandcorporation/sandcorp-kit", tag = "django-v0.1.0", subdirectory = "django" }
 
 [tool.ruff]
 line-length = 100

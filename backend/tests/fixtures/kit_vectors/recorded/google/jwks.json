@@ -1,0 +1,15 @@
+{
+  "source": "https://www.googleapis.com/oauth2/v3/certs (모양만 — n·e·kid 는 시험 고정 키로 바꾼다)",
+  "body": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "alg": "RS256",
+        "use": "sig",
+        "kid": "placeholder",
+        "n": "placeholder",
+        "e": "AQAB"
+      }
+    ]
+  }
+}
