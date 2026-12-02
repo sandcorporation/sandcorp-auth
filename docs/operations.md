@@ -510,9 +510,10 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 
 인프라 조각(시각·난수·외부 호출 관문·주기 작업)만 키트 `sandcorp-kit`이 맡는다. 인가 서버·계정·토큰·서명·요청 제한은 이 앱 것 그대로다.
 
-- **의존**: `backend/pyproject.toml`의 `[tool.uv.sources]`가 공개 저장소 `sandcorporation/sandcorp-kit`의 `django/` 하위 패키지를 https git으로 받는다(자격증명·build-args 없음). 판은 키트 태그 `django-vX.Y.Z`(지금 `django-v0.4.0`)로 고정한다. 이미지 build 단계에만 `git`이 들어간다(runtime 이미지에는 없다).
+- **의존**: `backend/pyproject.toml`의 `[tool.uv.sources]`가 공개 저장소 `sandcorporation/sandcorp-kit`의 `django/` 하위 패키지를 https git으로 받는다(자격증명·build-args 없음). 판은 키트 태그 `django-vX.Y.Z`(지금 `django-v0.5.0`)로 고정한다. 이미지 build 단계에만 `git`이 들어간다(runtime 이미지에는 없다).
 - **켜진 모듈**: `sandcorp_kit.core`·`sandcorp_kit.jobs`(주기 작업, 새 테이블 `kit_jobs_*`; 웹훅 전송은 jobs에 없다)(단일 테넌트, `SANDCORP_KIT = {"TENANCY": "single"}`). 새 테이블은 앱 라벨 `kit_core`로 추가된다(기존 테이블 무변경). `default` 테넌트 한 행은 키트가 처음 필요로 할 때 만든다.
 - **0.4.0(#185)**: 켠 모듈(core·jobs)에는 새 마이그레이션이 없다(0.4.0의 새 마이그레이션은 storage·documents·payments·privacy·notify·auth 앱 것이고 이 앱은 그 앱을 켜지 않는다). 새 설정·키도 필요 없다 — 웹훅 비밀·암호화 키(`KIT_ENCRYPTION_KEYS` 등)는 `kit_notify`를 쓸 때만이고, 이 앱의 웹훅은 jobs Outbox다. 시스템 점검은 `check`가 이슈 없음, `check --deploy`는 위 의도한 셋(W005·W008·W021)뿐이다.
+- **0.5.0(#163 #174–#177)**: core·jobs에는 새 마이그레이션이 없고 운영 `.env`에 바뀔 것도 없다. 0.5.0의 새 설정(`AUTH["REFRESH_REUSE_GRACE"]`·`TRUSTED_ISSUERS[…]["typ"]`·`["check_nbf"]`)과 점검 `kit_auth.E006`–`E008`은 키트 `auth` 앱의 것이고 이 앱은 그 앱을 켜지 않는다(인가 서버·토큰 검증은 키트로 바꾸지 않는다) — 리프레시 유예는 앱 자신의 `REFRESH_TOKEN_REUSE_GRACE_SECONDS`(기본 30)가 그대로 맡는다. `check`·`check --deploy` 결과는 0.4.0과 같다.
 - **되돌리기**: 코드만 옛 이미지로 돌리면 된다(옛 코드는 새 테이블을 쓰지 않는다). 테이블까지 지우려면 `manage.py migrate kit_core zero` — Outbox 행이 없을 때만.
 - 키트 `/healthz`(프로세스)·`/readyz`(DB·Outbox 적체·워커 박동 90초·운영 설정)는 라우팅돼 있다(#170). `/readyz`는 **배포 뒤 확인 전용**이라 `deploy.sh`가 워커 교체 뒤에 한 번 부르고, 워커가 아직 안 뜬 상태에서는 503(`worker: stale`)이 정상이다. web 컨테이너의 healthcheck는 `/api/health`(DB 왕복만) 그대로다 — 워커가 먼저 안 뜬 배포에서 web이 영원히 unhealthy가 되지 않게 한다. 호스트 헤더는 `DJANGO_ALLOWED_HOSTS` 첫 값.
 
