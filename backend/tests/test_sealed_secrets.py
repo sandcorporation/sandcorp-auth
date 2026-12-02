@@ -8,6 +8,7 @@ backfill (data migrations, `manage.py secrets`) seals what only has the Fernet v
 import importlib
 import io
 import os
+from datetime import UTC, datetime
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -21,15 +22,17 @@ from sandcorp_kit.core import crypto as kit_crypto
 
 from accounts.models import TotpDevice
 from core import secret_backfill
+from core.sealed_field import reveal
 from oauth.models import Client, SigningKey
 from services import totp, webhooks
 from services.confidential_clients import create_confidential_client
-from services.crypto import decrypt_secret, encrypt_secret, open_secret, pack, seal
-from services.signing import active_signing_key, b64url, create_signing_key
+from services.crypto import decrypt_secret, encrypt_secret, open_secret, pack, seal, unpack
+from services.signing import active_signing_key, b64url, create_signing_key, list_signing_keys
 
 pytestmark = pytest.mark.django_db
 
 SEED = bytes(range(32))
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
 SECOND_KEY = "k2:c2Vjb25kLXRlc3Qtb25seS1raXQta2V5LTMyYnl0ZXM"  # a throwaway key
 FIRST_KEY = os.environ["KIT_ENCRYPTION_KEYS"]
 
@@ -61,7 +64,7 @@ def test_new_secrets_are_written_to_both_columns() -> None:
 
     assert key.private_key_sealed
     assert stored(SigningKey, key.pk, "private_key_sealed").startswith("enc1:k1:")
-    seed = open_secret(key.private_key_sealed, None)
+    seed = unpack(reveal(key, "private_key_sealed") or "")
     assert decrypt_secret(bytes(key.private_key_encrypted)) == seed  # the previous release reads it
 
 
@@ -220,16 +223,63 @@ def test_the_data_migration_stops_on_an_unreadable_value(
 def test_the_migration_chain_fills_a_database_that_only_has_fernet_rows(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    executor = MigrationExecutor(connection)
-    executor.migrate([("oauth", "0016_sealed_secret_columns")])  # back before the backfill
+    back = [("oauth", "0016_sealed_secret_columns"), ("accounts", "0008_sealed_secret_columns")]
+    MigrationExecutor(connection).migrate(back)  # before the backfills
     legacy_signing_key()
+    owner = User.objects.create(username="owner-chain")
+    totp_secret = "JBSWY3DPEHPK3PXP"
+    device = TotpDevice.objects.create(
+        user=owner, secret_encrypted=encrypt_secret(totp_secret.encode()), created_at=NOW
+    )
+    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
+    Client.objects.filter(pk=site.pk).update(
+        webhook_url="https://site.example/hook",
+        webhook_secret_encrypted=encrypt_secret(b"hook-secret"),
+    )
 
-    executor = MigrationExecutor(connection)
-    executor.migrate([("oauth", "0017_seal_secrets")])
+    forward = [("oauth", "0017_seal_secrets"), ("accounts", "0009_seal_totp_secret")]
+    MigrationExecutor(connection).migrate(forward)
 
-    assert SigningKey.objects.get(kid="legacy-kid").private_key_sealed is not None
-    assert "failed=0" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "accounts.TotpDevice.secret_encrypted: filled=1 skipped=0 failed=0" in printed
+    assert "oauth.SigningKey.private_key_encrypted: filled=1 skipped=0 failed=0" in printed
+    assert "oauth.Client.webhook_secret_encrypted: filled=1" in printed
+    device.refresh_from_db()
+    site.refresh_from_db()
+    assert unpack(reveal(device, "secret_sealed") or "") == totp_secret.encode()
+    assert unpack(reveal(site, "webhook_secret_sealed") or "") == b"hook-secret"
+    assert stored(TotpDevice, device.pk, "secret_sealed").startswith("enc1:k1:")
+    assert totp.secret_of(device) == totp_secret  # what the login reads
+    assert webhooks.webhook_secret(site) == "hook-secret"
     assert active_signing_key().private_key.private_bytes_raw() == SEED
+
+
+def test_a_wrong_kit_key_does_not_stop_the_reads_that_need_no_secret(
+    client: HttpClient, monkeypatch: pytest.MonkeyPatch, owner: User
+) -> None:
+    key = create_signing_key()
+    seed = decrypt_secret(bytes(key.private_key_encrypted))
+    device = totp.enrollment_device(owner)
+    secret = totp.secret_of(device)
+    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
+    hook = webhooks.set_webhook(
+        site, url="https://site.example/hook", rotate_secret=False, actor="test"
+    )
+    before = client.get("/.well-known/jwks.json").content
+    monkeypatch.setenv("KIT_ENCRYPTION_KEYS", "k9:" + SECOND_KEY.split(":")[1])  # k1 is gone
+
+    # Rows load without opening the sealed columns: lists, lookups, JWKS, saves all work…
+    response = client.get("/.well-known/jwks.json")
+    assert response.status_code == 200 and response.content == before
+    assert [row.kid for row in list_signing_keys()] == [key.kid]
+    loaded = Client.objects.get(pk=site.pk)
+    loaded.name = "renamed"
+    loaded.save()  # a whole-row save leaves the sealed text as it is
+    assert stored(Client, site.pk, "webhook_secret_sealed").startswith("enc1:k1:")
+    # …and what is read is the Fernet column, which needs no kit key.
+    assert active_signing_key().private_key.private_bytes_raw() == seed
+    assert totp.secret_of(TotpDevice.objects.get(pk=device.pk)) == secret
+    assert webhooks.webhook_secret(loaded) == hook
 
 
 def test_key_rotation_reseals_rows_under_the_new_write_key(
@@ -256,21 +306,29 @@ def test_key_rotation_reseals_rows_under_the_new_write_key(
     assert "resealed=0" in again.getvalue()
 
 
-def test_a_row_sealed_by_a_key_no_longer_in_the_bundle_is_reported_not_changed(
+def test_a_row_sealed_by_a_key_no_longer_in_the_bundle_is_sealed_again_from_the_fernet_value(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     key = create_signing_key()
+    seed = decrypt_secret(bytes(key.private_key_encrypted))
     monkeypatch.setenv("KIT_ENCRYPTION_KEYS", SECOND_KEY)  # k1 dropped too early
 
-    with pytest.raises(CommandError):
-        call_command("secrets", "reseal", stdout=io.StringIO())
+    status = io.StringIO()
+    with pytest.raises(CommandError):  # the sealed copy cannot be opened
+        call_command("secrets", "status", stdout=status)
+    assert "unopenable=1" in status.getvalue()
+    assert active_signing_key().private_key.private_bytes_raw() == seed  # reading never needed it
 
-    assert stored(SigningKey, key.pk, "private_key_sealed").startswith("enc1:k1:")
+    call_command("secrets", "reseal", stdout=io.StringIO())
+
+    assert stored(SigningKey, key.pk, "private_key_sealed").startswith("enc1:k2:")
+    key.refresh_from_db()
+    assert unpack(reveal(key, "private_key_sealed") or "") == seed
 
 
 def test_seal_pair_matches_what_the_column_unseals_to() -> None:
     pair = seal(SEED)
 
     assert decrypt_secret(pair.legacy) == SEED
-    assert open_secret(pair.sealed, None) == SEED
-    assert open_secret(None, pair.legacy) == SEED
+    assert unpack(pair.sealed) == SEED
+    assert open_secret(pair.legacy) == SEED

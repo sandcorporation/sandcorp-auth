@@ -8,9 +8,9 @@ from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Case, Q, Value, When
-from sandcorp_kit.core.encfields import EncryptedField
 
 from adapters.clock import get_clock
+from core.sealed_field import SealedField
 from services.redirect_uris import (
     ALLOWED_GRANT_TYPES,
     CLIENT_CREDENTIALS,
@@ -45,7 +45,7 @@ class SigningKey(models.Model):
     private_key_encrypted = models.BinaryField()
     # The same seed sealed with sandcorp-kit's `EncryptedField` (#171); both are written, the
     # Fernet one goes away in a later step. Null: not sealed yet (`manage.py secrets reseal`).
-    private_key_sealed = EncryptedField(null=True, blank=True, editable=False)  # type: ignore[misc]  # kit field is typed non-null
+    private_key_sealed = SealedField(null=True, blank=True, editable=False)  # type: ignore[misc]  # kit field is typed non-null
     created_at = models.DateTimeField()
     active = models.BooleanField(default=False)
     retired_at = models.DateTimeField(null=True, blank=True)
@@ -163,7 +163,7 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
         "비우면 보내지 않는다.",
     )
     webhook_secret_encrypted = models.BinaryField(null=True, blank=True, editable=False)
-    webhook_secret_sealed = EncryptedField(null=True, blank=True, editable=False)  # type: ignore[misc]
+    webhook_secret_sealed = SealedField(null=True, blank=True, editable=False)  # type: ignore[misc]
     # "Login info" (#102, ADR 0007): a public client the owner registered (`manage.py clients
     # create-public --login-info`) for a program on one PC that listens on loopback. Only then
     # may a public client ask for openid/profile/email; its redirect URIs match exactly (port

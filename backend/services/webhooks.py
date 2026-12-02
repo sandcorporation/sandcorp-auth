@@ -153,7 +153,7 @@ def webhook_secret(client: Client) -> str | None:
     raw = client.webhook_secret_encrypted
     if not client.webhook_url or raw is None:
         return None
-    return open_secret(client.webhook_secret_sealed, raw).decode()
+    return open_secret(raw).decode()
 
 
 def sign(secret: str, timestamp: int, body: bytes) -> str:

@@ -138,8 +138,12 @@ if not (env("KIT_ENCRYPTION_KEYS") and env("KIT_BLIND_INDEX_KEY")):
         raise RuntimeError(
             "KIT_ENCRYPTION_KEYS and KIT_BLIND_INDEX_KEY are required when DJANGO_DEBUG is not 1"
         )
-    os.environ.setdefault("KIT_ENCRYPTION_KEYS", "dev:ZGV2LW9ubHkta2l0LWVuY3J5cHRpb24ta2V5LTMyYnk")
-    os.environ.setdefault("KIT_BLIND_INDEX_KEY", "dev:ZGV2LW9ubHkta2l0LWJsaW5kLWluZGV4LWtleS0zMmI")
+    os.environ.setdefault(
+        "KIT_ENCRYPTION_KEYS", "local:ZGV2LW9ubHkta2l0LWVuY3J5cHRpb24ta2V5LTMyYnk"
+    )
+    os.environ.setdefault(
+        "KIT_BLIND_INDEX_KEY", "local:ZGV2LW9ubHkta2l0LWJsaW5kLWluZGV4LWtleS0zMmI"
+    )
 # Access token lifetime; a rotated-out signing key stays in the JWKS this long.
 ACCESS_TOKEN_LIFETIME = timedelta(minutes=10)
 AUTHORIZATION_CODE_LIFETIME = timedelta(minutes=5)

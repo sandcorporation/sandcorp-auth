@@ -1,18 +1,22 @@
-"""Fill the `EncryptedField` column of every stored secret from its Fernet column (#171).
+"""Keep the sealed column of every stored secret equal to its Fernet column (#171).
 
-Shared by the data migrations (historical models) and `manage.py secrets` (real models): a
-row is filled when its Fernet column has a value and its sealed column is still null, so a
-second run finds nothing to do. Only counts and class names are ever printed or raised — no
-value, no key, no exception text (those can quote a token).
+While both columns exist the Fernet one is the truth (`services.crypto.open_secret`). The data
+migrations (historical models) fill the sealed column of rows that have none; `manage.py secrets`
+(real models) also finds and repairs rows where the two disagree — a release that does not know
+the sealed column changed only the Fernet one — and rows sealed with a key other than the write
+key. Everything is derived from the Fernet value and written only if the Fernet value is still
+the one that was read, so a second run finds nothing to do and a rotation in between is never
+overwritten. Only counts and class names are ever printed or raised — no value, no key, no
+exception text (those can quote a token).
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from django.db.models import F, Model, TextField
-from django.db.models.functions import Cast
+from django.db.models import Model
 from sandcorp_kit.core import crypto as kit_crypto
 
+from core.sealed_field import SealedField
 from services.crypto import decrypt_secret, pack
 
 
@@ -21,7 +25,7 @@ class Column:
     label: str  # "oauth.SigningKey.private_key_encrypted"
     model: type[Model]
     legacy: str  # the Fernet column
-    sealed: str  # the EncryptedField column
+    sealed: str  # the sealed column
 
 
 @dataclass
@@ -29,9 +33,23 @@ class Tally:
     filled: int = 0  # sealed now (a dry run: would be)
     skipped: int = 0  # nothing to fill: already sealed, or no secret
     failed: int = 0  # the Fernet value could not be read
+    mismatch: int = 0  # sealed value opens to something other than the Fernet value
+    unopenable: int = 0  # sealed value does not open (its key is not in the bundle, or damaged)
+    stale_key: int = 0  # sealed with a key other than the write key (correct, but not current)
+    resealed: int = 0  # of those, rows sealed again now
 
     def line(self, label: str, fill_word: str = "filled") -> str:
         return f"{label}: {fill_word}={self.filled} skipped={self.skipped} failed={self.failed}"
+
+    def check_line(self, resealed_word: str = "mismatch") -> str:
+        return (
+            f"  {resealed_word}={self.mismatch} unopenable={self.unopenable} "
+            f"stale_key={self.stale_key}"
+        )
+
+    @property
+    def needs_reseal(self) -> int:
+        return self.mismatch + self.unopenable
 
 
 class KitKeysUnusable(RuntimeError):
@@ -47,8 +65,16 @@ def kit_keys_error() -> str | None:
     return None
 
 
+def _need_keys(column: Column) -> None:
+    if (why := kit_keys_error()) is not None:
+        raise KitKeysUnusable(
+            f"{column.label}: the sandcorp-kit key bundle cannot seal ({why}); "
+            "set KIT_ENCRYPTION_KEYS and KIT_BLIND_INDEX_KEY"
+        )
+
+
 def fill(column: Column, *, dry_run: bool = False) -> Tally:
-    """Seal the rows of `column` that are not sealed yet. With `dry_run`, count only."""
+    """Seal the rows of `column` that have no sealed value yet. With `dry_run`, count only."""
     model = column.model
     pending = list(
         model._default_manager.filter(
@@ -56,11 +82,8 @@ def fill(column: Column, *, dry_run: bool = False) -> Tally:
         ).values_list("pk", column.legacy)
     )
     tally = Tally(skipped=model._default_manager.count() - len(pending))
-    if pending and (why := kit_keys_error()) is not None:
-        raise KitKeysUnusable(
-            f"{column.label}: the sandcorp-kit key bundle cannot seal ({why}); "
-            "set KIT_ENCRYPTION_KEYS and KIT_BLIND_INDEX_KEY"
-        )
+    if pending:
+        _need_keys(column)
     for pk, token in pending:
         try:
             plain = decrypt_secret(bytes(token))
@@ -71,7 +94,7 @@ def fill(column: Column, *, dry_run: bool = False) -> Tally:
             tally.filled += 1
             continue
         tally.filled += model._default_manager.filter(
-            pk=pk, **{f"{column.sealed}__isnull": True}
+            pk=pk, **{column.legacy: token, f"{column.sealed}__isnull": True}
         ).update(**{column.sealed: pack(plain)})
     return tally
 
@@ -80,13 +103,72 @@ def fill_all(columns: Iterable[Column], *, dry_run: bool = False) -> list[tuple[
     return [(column, fill(column, dry_run=dry_run)) for column in columns]
 
 
+def _check(column: Column, *, repair: bool) -> Tally:
+    """Compare every row that has both columns: sealed value opens to the Fernet value, sealed
+    with the write key. With `repair`, seal the rows that do not again from the Fernet value —
+    only while that Fernet value is still the stored one."""
+    model = column.model
+    field = model._meta.get_field(column.sealed)
+    assert isinstance(field, SealedField)
+    current = kit_crypto.keys().current
+    tally = Tally()
+    rows = model._default_manager.filter(
+        **{f"{column.legacy}__isnull": False, f"{column.sealed}__isnull": False}
+    ).order_by("pk")
+    for pk, token, stored in rows.values_list("pk", column.legacy, column.sealed):
+        try:
+            plain = pack(decrypt_secret(bytes(token)))
+        except Exception:
+            tally.failed += 1
+            continue
+        try:
+            opened = kit_crypto.unseal(str(stored), field.aad())
+        except Exception:  # the key is not in the bundle, or the value is damaged
+            tally.unopenable += 1
+        else:
+            if opened != plain:
+                tally.mismatch += 1
+            elif kit_crypto.key_id_of(str(stored)) != current:
+                tally.stale_key += 1  # correct, but still to be sealed with the write key
+            else:
+                tally.skipped += 1
+                continue
+        if repair:
+            tally.resealed += model._default_manager.filter(pk=pk, **{column.legacy: token}).update(
+                **{column.sealed: plain}
+            )
+    return tally
+
+
+def survey(column: Column) -> Tally:
+    """Read-only: what `fill` would seal and what `reseal` would repair."""
+    return _merge(fill(column, dry_run=True), _check(column, repair=False))
+
+
+def reseal(column: Column) -> Tally:
+    """Fill the rows without a sealed value, then seal again the rows that disagree with their
+    Fernet value, cannot be opened, or were sealed with an older key."""
+    return _merge(fill(column), _check(column, repair=True))
+
+
+def _merge(filled: Tally, checked: Tally) -> Tally:
+    return replace(
+        filled,
+        failed=filled.failed + checked.failed,
+        mismatch=checked.mismatch,
+        unopenable=checked.unopenable,
+        stale_key=checked.stale_key,
+        resealed=checked.resealed,
+    )
+
+
 class BackfillFailed(RuntimeError):
     """Some Fernet values could not be read (the message carries only the counts)."""
 
 
 def migrate(columns: Iterable[Column]) -> None:
     """What a data migration does: fill, print one line per column, stop when a value could not
-    be read. Rows filled before the stop stay filled (a second run only finds the rest)."""
+    be read. A second run finds the rest, so a stop can be fixed and the migration run again."""
     failed = 0
     for column, tally in fill_all(columns):
         print(f"\n  {tally.line(column.label)}", end="")
@@ -111,7 +193,10 @@ def real_columns() -> list[Column]:
             "private_key_sealed",
         ),
         Column(
-            "accounts.TotpDevice.secret_encrypted", TotpDevice, "secret_encrypted", "secret_sealed"
+            "accounts.TotpDevice.secret_encrypted",
+            TotpDevice,
+            "secret_encrypted",
+            "secret_sealed",
         ),
         Column(
             "oauth.Client.webhook_secret_encrypted",
@@ -124,34 +209,9 @@ def real_columns() -> list[Column]:
 
 def kid_counts(column: Column) -> dict[str, int]:
     """How many rows of `column` are sealed with which kit key id (read as stored, no unseal)."""
-    raw = Cast(F(column.sealed), output_field=TextField())
     counts: dict[str, int] = {}
     stored = column.model._default_manager.filter(**{f"{column.sealed}__isnull": False})
-    for value in stored.annotate(_raw=raw).values_list("_raw", flat=True):
+    for value in stored.values_list(column.sealed, flat=True):
         kid = kit_crypto.key_id_of(str(value)) or "(not sealed)"
         counts[kid] = counts.get(kid, 0) + 1
     return counts
-
-
-def reseal(column: Column) -> Tally:
-    """Re-seal the rows of `column` that a key other than the write key sealed. `filled` counts
-    those; a row whose key is not in the bundle counts as `failed` and is left alone."""
-    current = kit_crypto.keys().current
-    tally = Tally()
-    raw = Cast(F(column.sealed), output_field=TextField())
-    stored = column.model._default_manager.filter(**{f"{column.sealed}__isnull": False})
-    for pk, value in stored.annotate(_raw=raw).order_by("pk").values_list("pk", "_raw"):
-        if kit_crypto.key_id_of(str(value)) == current:
-            tally.skipped += 1
-            continue
-        try:
-            plain = kit_crypto.unseal(str(value), _aad(column))
-        except Exception:
-            tally.failed += 1
-            continue
-        tally.filled += column.model._default_manager.filter(pk=pk).update(**{column.sealed: plain})
-    return tally
-
-
-def _aad(column: Column) -> str:
-    return f"{column.model._meta.label_lower}.{column.sealed}"

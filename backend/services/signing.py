@@ -110,7 +110,7 @@ def active_signing_key() -> ActiveKey:
     key = SigningKey.objects.filter(active=True).first()
     if key is None:
         raise NoActiveSigningKey("no active signing key; run `manage.py signing_keys create`")
-    seed = open_secret(key.private_key_sealed, key.private_key_encrypted)
+    seed = open_secret(key.private_key_encrypted)
     return ActiveKey(kid=key.kid, private_key=Ed25519PrivateKey.from_private_bytes(seed))
 
 

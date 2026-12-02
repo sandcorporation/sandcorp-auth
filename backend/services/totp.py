@@ -50,7 +50,7 @@ def enrollment_device(user: User) -> TotpDevice:
 
 
 def secret_of(device: TotpDevice) -> str:
-    return open_secret(device.secret_sealed, device.secret_encrypted).decode()
+    return open_secret(device.secret_encrypted).decode()
 
 
 def provisioning_uri(device: TotpDevice) -> str:
