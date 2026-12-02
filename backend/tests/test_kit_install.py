@@ -6,7 +6,7 @@ import pytest
 from django.apps import apps
 from django.core.management import call_command
 from django.db import connection
-from django.test import Client
+from django.test import Client, override_settings
 
 from tests.conftest import FrozenClock
 
@@ -58,6 +58,10 @@ def test_health_endpoint_unchanged(client: Client, frozen_clock: FrozenClock) ->
 
 
 def test_system_checks_pass() -> None:
-    # `manage.py check` (and so `migrate`/`runserver`) refuses to run on a kit setting error such as
-    # the mail guard (`kit_core.E141`); pytest does not run the checks on its own.
-    call_command("check")
+    # `manage.py check` (and so `migrate`) stops on a kit setting error such as the mail guard
+    # (`kit_core.E141`). pytest-django swaps in the in-memory mail backend for every test, so put
+    # the real setting back for this run of the checks.
+    from config import settings as production
+
+    with override_settings(MAILERS=production.MAILERS):
+        call_command("check")
