@@ -186,6 +186,26 @@ def test_missing_required_claims_are_rejected(
             validate(signer.token(**{claim: None}), cache, frozen_clock)
 
 
+@pytest.mark.parametrize("claim", ["iat", "exp"])
+@pytest.mark.parametrize("value", [True, False])
+def test_boolean_in_an_integer_claim_is_a_type_error(
+    signer: Signer, cache: JwksCache, frozen_clock: FrozenClock, claim: str, value: bool
+) -> None:
+    """T7: `iat`/`exp` are integers; a JSON boolean is not one (Python's `bool` is an `int`)."""
+    token = signer.token(**{claim: value})
+    with pytest.raises(TokenRejected, match="wrong type"):
+        validate(token, cache, frozen_clock)
+    with pytest.raises(TokenRejected, match="wrong type"):
+        validate_account_access_token(
+            token,
+            jwks=cache,
+            audience=NEWS,
+            owner_sub=OWNER,
+            required_scope="admin",
+            clock=frozen_clock,
+        )
+
+
 def test_subject_other_than_the_owner_is_rejected(
     signer: Signer, cache: JwksCache, frozen_clock: FrozenClock
 ) -> None:

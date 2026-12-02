@@ -106,12 +106,6 @@ KNOWN_MISMATCH: dict[str, dict[str, Mismatch]] = {
         ),
         "nbf_in_future": Mismatch("T10: nbf is not compared with the clock", "키트 이슈", 177),
         "nbf_not_number": Mismatch("nbf is not part of the contract (T6/T7)", "키트 이슈", 177),
-        "exp_boolean": Mismatch(
-            "T7 wants an integer exp; the validator takes a JSON boolean as one "
-            "(rejected only as expired)",
-            "앱 이슈",
-            178,
-        ),
     },
     "social": {
         "google_token_type_not_bearer": Mismatch(
