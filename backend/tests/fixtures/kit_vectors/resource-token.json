@@ -133,6 +133,55 @@
       }
     },
     {
+      "name": "nbf_check_explicit_on",
+      "issuer_config": {
+        "check_nbf": true
+      },
+      "claims": {
+        "nbf": 1772355631
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "not_yet_valid"
+      }
+    },
+    {
+      "name": "nbf_in_future_ignored_when_check_off",
+      "issuer_config": {
+        "check_nbf": false
+      },
+      "claims": {
+        "nbf": 1772355631
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "nbf_not_number_ignored_when_check_off",
+      "issuer_config": {
+        "check_nbf": false
+      },
+      "claims": {
+        "nbf": "soon"
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "nbf_absent_passes_either_way",
+      "issuer_config": {
+        "check_nbf": false
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
       "name": "typ_missing",
       "typ": null,
       "expect": {
@@ -154,6 +203,130 @@
       "expect": {
         "accepted": true,
         "reason": null
+      }
+    },
+    {
+      "name": "typ_jwt_allowed_by_issuer",
+      "issuer_config": {
+        "typ": [
+          "at+jwt",
+          "JWT"
+        ]
+      },
+      "typ": "JWT",
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "typ_at_jwt_still_allowed_with_list",
+      "issuer_config": {
+        "typ": [
+          "at+jwt",
+          "JWT"
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "typ_allowed_is_case_insensitive",
+      "issuer_config": {
+        "typ": [
+          "JWT"
+        ]
+      },
+      "typ": "jwt",
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "typ_single_string_form",
+      "issuer_config": {
+        "typ": "JWT"
+      },
+      "typ": "JWT",
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "typ_single_string_form_refuses_others",
+      "issuer_config": {
+        "typ": "JWT"
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "typ"
+      }
+    },
+    {
+      "name": "typ_outside_issuer_list",
+      "issuer_config": {
+        "typ": [
+          "at+jwt",
+          "JWT"
+        ]
+      },
+      "typ": "id+jwt",
+      "expect": {
+        "accepted": false,
+        "reason": "typ"
+      }
+    },
+    {
+      "name": "typ_missing_with_issuer_list",
+      "issuer_config": {
+        "typ": [
+          "at+jwt",
+          "JWT"
+        ]
+      },
+      "typ": null,
+      "expect": {
+        "accepted": false,
+        "reason": "typ"
+      }
+    },
+    {
+      "name": "typ_jwt_allowed_id_token_shape_aud_is_client_id",
+      "issuer_config": {
+        "typ": [
+          "at+jwt",
+          "JWT"
+        ]
+      },
+      "typ": "JWT",
+      "claims": {
+        "aud": "app-1",
+        "client_id": null
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "claims"
+      }
+    },
+    {
+      "name": "typ_jwt_allowed_id_token_shape_aud_is_resource",
+      "issuer_config": {
+        "typ": [
+          "at+jwt",
+          "JWT"
+        ]
+      },
+      "typ": "JWT",
+      "claims": {
+        "client_id": null
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "claims"
       }
     },
     {
@@ -337,5 +510,5 @@
       }
     }
   ],
-  "runner": "매 사례: 고정 시계, 정상 토큰 하나로 JWKS 를 미리 받는다(warmup) → rotate_after_warmup 이면 키 회전 → jwks_down_after_warmup 이면 JWKS 를 내리고 601초 흐름(캐시 만료) → 토큰 발급(claims 덮어쓰기, null 은 지움; typ null 은 헤더 없음) → advance 초 흐름 → audience 를 주면 그것으로 검증. scope_map 이 있으면 그 issuer 설정(`TRUSTED_ISSUERS[i].scope_map`)으로 검증하고 받은 토큰의 `scopes`(매핑 뒤)·`raw_scopes`(발급자 원본)가 expect 의 `scopes`·`raw_scopes` 와 집합으로 같아야 한다(없으면 `booking.read` 하나). sign: hs256·none·other_key(JWKS 에 없는 키)·tamper_payload(서명 뒤 본문 바꿈)·garbage. 고정 시계는 2026-03-01T09:00:00Z(1772355600)."
+  "runner": "매 사례: 고정 시계, 정상 토큰 하나로 JWKS 를 미리 받는다(warmup) → rotate_after_warmup 이면 키 회전 → jwks_down_after_warmup 이면 JWKS 를 내리고 601초 흐름(캐시 만료) → 토큰 발급(claims 덮어쓰기, null 은 지움; typ null 은 헤더 없음) → advance 초 흐름 → audience 를 주면 그것으로 검증. issuer_config 가 있으면 그 키들을 issuer 설정(`TRUSTED_ISSUERS[i]`)에 덮어쓴다(예: `typ` 허용 값, `check_nbf` — false 면 `nbf` 를 보지 않는다: 값이 미래여도 숫자가 아니어도 통과). scope_map 이 있으면 그 issuer 설정(`TRUSTED_ISSUERS[i].scope_map`)으로 검증하고 받은 토큰의 `scopes`(매핑 뒤)·`raw_scopes`(발급자 원본)가 expect 의 `scopes`·`raw_scopes` 와 집합으로 같아야 한다(없으면 `booking.read` 하나). sign: hs256·none·other_key(JWKS 에 없는 키)·tamper_payload(서명 뒤 본문 바꿈)·garbage. 고정 시계는 2026-03-01T09:00:00Z(1772355600)."
 }

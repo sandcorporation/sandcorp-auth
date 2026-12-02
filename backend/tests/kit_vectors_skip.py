@@ -79,32 +79,11 @@ SKIP: dict[str, dict[str, str]] = {
 
 KNOWN_MISMATCH: dict[str, dict[str, Mismatch]] = {
     "authorization": {
-        "token_without_resource": Mismatch(
-            "`resource` is optional at /token (RFC 8707); the vector requires it", "키트 이슈", 174
-        ),
-        "refresh_without_resource": Mismatch(
-            "`resource` is optional at /token (RFC 8707); the vector requires it", "키트 이슈", 174
-        ),
-        "refresh_reused": Mismatch(
-            "a refresh token reused within the 30 s concurrent-refresh grace gets its successor "
-            "again; the vector reuses at once",
+        "refresh_reused_within_grace_other_client": Mismatch(
+            "a refresh token from another client is `invalid_grant` here but does not touch the "
+            "family (`test_grace_is_for_the_tokens_own_client`); the vector revokes the family",
             "키트 이슈",
-            175,
+            192,
         ),
-    },
-    "resource": {
-        "typ_missing": Mismatch(
-            "the contract has no rule on `typ` (T1-T5); a token with no typ at all is accepted, "
-            "the vector rejects it",
-            "키트 이슈",
-            176,
-        ),
-        "typ_jwt_like_id_token": Mismatch(
-            "the token contract's header is typ=JWT (§2); the vector wants at+jwt",
-            "키트 이슈",
-            176,
-        ),
-        "nbf_in_future": Mismatch("T10: nbf is not compared with the clock", "키트 이슈", 177),
-        "nbf_not_number": Mismatch("nbf is not part of the contract (T6/T7)", "키트 이슈", 177),
     },
 }

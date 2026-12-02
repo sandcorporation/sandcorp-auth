@@ -348,6 +348,15 @@ def _deny(status: int, challenge: str) -> HttpResponse:
 
 규칙과 값의 원본은 이 문서이고, 그 파일은 이 문서를 그대로 옮긴 것이다. 시험(`backend/tests/test_reference_validator.py`)이 통과·거부 사례(다른 `aud`, 만료, 다른 키 서명, `alg` 변조 `HS256`·`none`, 스코프 부족, 모르는 `kid` 재조회, `iss` 불일치, JWKS TTL·재조회 제한·조회 실패)를 고정 시계로 확인한다. 이 서비스의 발급 시험도 실제 발급 토큰을 이 검증기에 통과시킨다. 규칙을 바꾸면 문서·참조 구현·시험을 같은 커밋에서 고친다.
 
+### 키트(sandcorp-kit 0.5.0 이상)의 자원 서버 검증으로 받는 사이트
+
+키트 `auth` 앱의 자원 서버 검증은 발급자 설정 `TRUSTED_ISSUERS[…]`에 `typ`·`check_nbf`라는 규칙이 더 있고, 기본값(`typ` = `at+jwt`, `check_nbf` = 켜짐)은 이 서버의 토큰과 맞지 않는다. 이 서버를 발급자로 넣을 때는 이렇게 둔다.
+
+- `"typ": ["JWT"]` — 이 서버의 토큰 헤더는 언제나 `typ=JWT`다(2절). 기본값 그대로면 모든 토큰이 `typ`으로 거절된다.
+- `"check_nbf": False` — 이 서버의 토큰에는 `nbf`가 없고 시각 비교는 T10뿐이다.
+
+계약 벡터 대조 시험(`backend/tests/test_kit_vectors_resource.py`)이 실제 발급 토큰에 이 두 값을 걸어 통과를 확인한다.
+
 ## 10. 일반 사용자를 받는 사이트
 
 대표만 받는 사이트(portfolio, 뉴스, metrics, MCP)는 이 절을 보지 않는다 — T11이 일반 사용자 토큰을 거른다. 일반 사용자(Sandcorp 계정, ADR 0003)도 받는 사이트(Sandcorp Flow 등)만 이 규칙을 쓴다. 그 사이트의 클라이언트는 auth 쪽에서 「일반 사용자 허용」이 켜져 있어야 한다(`manage.py clients members --client-id=<id> --allow`, 조율자).
