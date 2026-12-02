@@ -489,7 +489,7 @@ def test_admin_change_form_checks_the_webhook_url(
     assert post("https://hook.example/auth/webhook").status_code == 302
     site.refresh_from_db()
     assert site.webhook_url == "https://hook.example/auth/webhook"
-    assert site.webhook_secret_encrypted is not None
+    assert site.webhook_secret_sealed is not None
 
     # A URL stored before the port rule does not block editing something else.
     OAuthClient.objects.filter(pk=site.pk).update(webhook_url="https://hook.example:8443/h")

@@ -14,7 +14,7 @@ from django.db import transaction
 from accounts.models import TotpDevice
 from adapters.clock import get_clock
 from adapters.randomness import get_randomness
-from services.crypto import open_secret, seal
+from services.crypto import open_sealed, pack
 
 ISSUER = "Sandcorp Auth"
 STEP_SECONDS = 30
@@ -40,17 +40,15 @@ def enrollment_device(user: User) -> TotpDevice:
     if device is not None:
         return device
     secret = base64.b32encode(get_randomness().token_bytes(20)).decode()
-    sealed = seal(secret.encode())
     return TotpDevice.objects.create(
         user=user,
-        secret_encrypted=sealed.legacy,
-        secret_sealed=sealed.sealed,
+        secret_sealed=pack(secret.encode()),
         created_at=get_clock().now(),
     )
 
 
 def secret_of(device: TotpDevice) -> str:
-    return open_secret(device.secret_encrypted).decode()
+    return open_sealed(device, "secret_sealed").decode()
 
 
 def provisioning_uri(device: TotpDevice) -> str:

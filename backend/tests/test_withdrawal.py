@@ -365,7 +365,7 @@ def test_clients_webhook_command(members_app: OAuthClient) -> None:
     assert first is not None
     members_app.refresh_from_db()
     assert members_app.webhook_url == HOOK_URL
-    assert first.group(1).encode() not in bytes(members_app.webhook_secret_encrypted or b"")
+    assert first.group(1) not in str(members_app.webhook_secret_sealed or "")
 
     out = io.StringIO()
     call_command(
@@ -389,7 +389,7 @@ def test_clients_webhook_command(members_app: OAuthClient) -> None:
         )
     call_command("clients", "webhook", "--client-id", members_app.client_id, "--remove")
     members_app.refresh_from_db()
-    assert members_app.webhook_url == "" and members_app.webhook_secret_encrypted is None
+    assert members_app.webhook_url == "" and members_app.webhook_secret_sealed is None
     assert AuditEvent.objects.filter(kind=audit.CLIENT_WEBHOOK_CHANGED).count() == 3
 
 
