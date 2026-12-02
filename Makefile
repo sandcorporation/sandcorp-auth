@@ -1,5 +1,5 @@
 # 한 줄 명령 모음. 자세한 것은 CLAUDE.md 「명령」 절.
-.PHONY: db test lint typecheck check authkit-test authkit-lint authkit-typecheck dev-backend prod-local prod-local-down sync-design sync-kit-vectors
+.PHONY: db test lint typecheck check authkit-test authkit-lint authkit-typecheck dev-backend dev-worker prod-local prod-local-down sync-design sync-kit-vectors
 
 db:  ## 로컬 시험·개발용 MySQL 26.10 (127.0.0.1:15444, 프로젝트 sandcorp-auth-dev)
 	# --no-recreate: 워크트리마다 init SQL 마운트 경로가 달라 공용 컨테이너를 다시 만들지 않게.
@@ -32,6 +32,10 @@ check: lint typecheck test
 dev-backend: db  ## http://localhost:8000 
 	cd backend && DB_PORT=15444 DJANGO_DEBUG=1 uv run python manage.py migrate --noinput
 	cd backend && DB_PORT=15444 DJANGO_DEBUG=1 uv run python manage.py runserver 8000
+
+# 키트 워커(Outbox·주기 작업, #170)를 개발 서버 옆에서 돌린다. 한 바퀴만: `... manage.py kit_worker --once`
+dev-worker: db
+	cd backend && DB_PORT=15444 DJANGO_DEBUG=1 uv run python manage.py kit_worker
 
 # sandcorp-design dist CSS를 받아 backend/static/design/sandcorp.css로 복사한다(커밋 대상). 예: make sync-design VERSION=v0.3.2
 sync-design:

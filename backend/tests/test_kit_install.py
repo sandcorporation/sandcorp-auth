@@ -44,9 +44,8 @@ def test_existing_endpoints_unchanged(client: Client, frozen_clock: FrozenClock)
     assert jwks.status_code == 200
     assert json.loads(jwks.content)["keys"] == []  # no signing key made: same empty document
 
-    # The kit's own health URLs are not routed before the worker exists (#170).
-    assert client.get("/healthz").status_code == 404
-    assert client.get("/readyz").status_code == 404
+    # The kit's own health URLs are routed with the worker (#170, tests/test_deploy_script.py).
+    assert client.get("/healthz").status_code == 200
 
 
 @pytest.mark.django_db

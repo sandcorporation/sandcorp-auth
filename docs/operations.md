@@ -4,8 +4,8 @@ auth.sandcorp.co.kr(sandcorp-auth)를 배포하고 운영하는 사람(조율자
 
 ## 0. 구성 한눈에
 
-- main 병합 → GitHub Actions `release.yml`이 검사·이미지 빌드(ghcr) 뒤 `production` 브랜치를 승격하고, oracle 호스트에서 Jenkins가 production push마다 `deploy/deploy.sh`를 돈다(`Jenkinsfile`, [`ops/offhost-build.md`](ops/offhost-build.md) — 되돌리기 포함). Jenkins는 GHCR의 Actions 게시 이미지만 배포하며, oracle은 pull만 한다 → DB 접속 대기(`manage.py check --database default`, 2초 간격 30번) → `migrate` → web 교체 → 헬스 확인.
-- compose 프로젝트 이름 `sandcorp-auth`, 파일 `docker-compose.prod.yml` + `docker-compose.oracle.yml`, 서비스 `web`(gunicorn, :8000) 하나. 컨테이너 이름은 `sandcorp-auth-web-1`.
+- main 병합 → GitHub Actions `release.yml`이 검사·이미지 빌드(ghcr) 뒤 `production` 브랜치를 승격하고, oracle 호스트에서 Jenkins가 production push마다 `deploy/deploy.sh`를 돈다(`Jenkinsfile`, [`ops/offhost-build.md`](ops/offhost-build.md) — 되돌리기 포함). Jenkins는 GHCR의 Actions 게시 이미지만 배포하며, oracle은 pull만 한다 → DB 접속 대기(`manage.py check --database default`, 2초 간격 30번) → `migrate` → web 교체 → 헬스 확인 → worker 교체(compose에 `worker`가 있을 때) → worker healthy → `/readyz` 확인(#170).
+- compose 프로젝트 이름 `sandcorp-auth`, 파일 `docker-compose.prod.yml` + `docker-compose.oracle.yml`, 서비스 `web`(gunicorn, :8000)과 `worker`(키트 `kit_worker`, 포트 없음, 같은 이미지·같은 `.env`, #170). 컨테이너 이름은 `sandcorp-auth-web-1`·`sandcorp-auth-worker-1`. 워커 로그: `docker logs sandcorp-auth-worker-1`(Outbox 전송 실패·재시도·`dead`가 `sandcorp_kit.worker`·`services.webhook_outbox`로 찍힌다). 워커 컨테이너의 healthcheck는 `manage.py worker_health`(박동이 90초 안이면 통과)다.
 - DB는 compose 밖의 **OCI MySQL HeatWave**(MySQL 26.10, 같은 VCN의 사설 IP, 데이터베이스 `utf8mb4` / `utf8mb4_0900_as_cs`)다. web이 `.env`의 `DB_*`로 붙는다(ADR [0002](adr/0002-mysql-heatwave.md)). Postgres에서 옮길 때의 절차는 [`ops/db-migration.md`](ops/db-migration.md).
 - web은 docker 브리지 게이트웨이 `172.17.0.1:18093`에만 묶인다. 바깥은 NPMplus가 TLS를 끝내고 `https://auth.sandcorp.co.kr` → `http://172.17.0.1:18093`으로 넘긴다.
 - 비밀 값은 Jenkins 워크스페이스의 `.env`(oracle 호스트 `/var/jenkins_home/workspace/sandcorp-auth/.env`)에만 있다. 저장소에는 `.env.example`뿐이다.
@@ -332,6 +332,12 @@ $X owner create --username farrar142 --password '<12자 이상>'
 $X clients create-confidential --name 시험 --redirect-uri https://example.com/cb
 curl -s http://127.0.0.1:18093/.well-known/oauth-authorization-server   # issuer = http://127.0.0.1:18093
 # 브라우저로 http://127.0.0.1:18093/login (127.0.0.1은 브라우저가 안전한 출처로 보므로 Secure 쿠키가 http에서도 붙는다)
+# 워커 확인(#170): worker가 healthy이고 /readyz가 200이며 Outbox를 비우는지
+docker compose -p sandcorp-auth-local -f docker-compose.prod.yml ps worker                  # healthy
+docker compose -p sandcorp-auth-local -f docker-compose.prod.yml exec worker python manage.py worker_health && echo heartbeat-ok
+curl -s -H 'Host: localhost' http://127.0.0.1:18093/readyz                                  # {"status":"ok","checks":{"db":"ok","outbox":"ok","worker":"ok","ops":"ok"}}
+#   웹훅 소비: clients webhook으로 https://… 주소를 걸고 탈퇴를 시키면 Outbox 행이 pending → done으로 바뀐다
+$X webhooks list                                                                              # outbox 줄(없으면 다 보냈거나 dead는 id= 로 보인다)
 make prod-local-down                 # 볼륨까지 지운다
 rm .env
 ```
@@ -404,7 +410,7 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 
 ### 주기 실행(cron)
 
-저장소에 주기 작업 장치가 없으므로(Jenkins는 main push 때 배포만) 운영 호스트의 crontab에 둔다. 컨테이너 이름은 0절의 것.
+키트 워커(`worker` 컨테이너, #170)가 뜨기 전까지 주기 실행은 운영 호스트의 crontab이 맡는다(Jenkins는 main push 때 배포만). 워커 전환 뒤에는 아래 「워커 전환 뒤 cron 줄 지우기」대로 줄을 지운다. 컨테이너 이름은 0절의 것.
 
 ```cron
 # sandcorp-auth: 웹훅 전송(5분마다), 보유 기간 정리(매일 04:10 KST)
@@ -418,6 +424,15 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 - **되돌리기(A4 revert) 순서**: ① 워커 중지 + `webhooks deliver` cron 줄을 잠시 주석 → ② 옛 코드 이미지로 `web` 교체(이후 새 Outbox 쓰기는 없다) → ③ **새 코드 이미지로 일회용 컨테이너**를 띄워 `docker run --rm --env-file <.env> <새 이미지> python manage.py webhooks rollback-export`(먼저 `--dry-run`, 필요하면 `--include-dead`) — Outbox의 대기·전송 중·`unknown` 행을 한 트랜잭션에서 옛 표로 옮기고(`event_id`가 이미 있으면 건너뜀, 끝난 `done` 행은 옮기지 않음) 옮긴 행은 Outbox에서 지워 두 번 보내지 않게 한다 → ④ cron 줄 복구(옛 코드의 `webhooks deliver`가 옛 표를 보낸다). 이 일회용 컨테이너는 DB 접속용 `.env`만 필요하고 포트를 열지 않는다.
 - `members purge`는 키트 주기 작업 `auth.members_purge`(매일 04:10 KST, `core/jobs.py`)로도 등록돼 있다(#167). 그 작업은 키트 워커(`kit_worker`)가 돌리므로 **워커 컨테이너가 뜨기 전에는 안 돌고 위 호스트 cron이 그대로 정리한다**. 둘이 같이 돌아도 같은 함수라 나중 쪽은 지울 것이 없다. 등록·이력 보기: `python manage.py kit_jobs list|history`, 지금 한 회차: `kit_jobs run auth.members_purge`. 요 줄의 호스트 cron은 워커가 뜨고 확인된 뒤 지운다.
 - `members purge`는 몇 번 돌려도 같다. 먼저 `--dry-run`으로 대상(`sub` 목록·건수)을 볼 수 있다. cron을 며칠 놓쳐도 다음 실행이 밀린 것을 지운다 — 다만 약관이 「30일 뒤 삭제」라 하루 넘게 놓치지 않게 로그를 본다.
+
+### 워커 전환 뒤 cron 줄 지우기(#170, 운영 담당)
+
+`deploy.sh`는 워커를 web과 같은 이미지로 교체하고 `/readyz`를 확인한다. 첫 배포 뒤 이 순서로 호스트 crontab을 정리한다. 그 사이 cron과 워커가 같이 도는 것은 안전하다(전송은 행 잠금·임대와 `event_id` 멱등, `members purge`는 같은 함수라 멱등).
+
+1. 박동 확인: `docker ps`에서 `sandcorp-auth-worker-1`이 `healthy`이고, `curl -s -H 'Host: <DJANGO_ALLOWED_HOSTS 첫 값>' http://172.17.0.1:18093/readyz`(또는 `docker exec sandcorp-auth-web-1 python …`)가 200·`"worker":"ok"`다. 몇 분 뒤에도 같다.
+2. `members purge` 줄은 그 뒤 바로 지운다(`auth.members_purge` 주기 작업이 04:10 KST에 돈다; 첫 실행 뒤 `kit_jobs history`로 확인).
+3. `webhooks deliver` 줄은 **`webhooks list`에 `legacy`로 시작하는 줄이 하나도 없을 때만** 지운다 — 옛 표를 비우는 주체가 이 줄이다(전송은 약 2일이면 끝난다). `outbox` 줄은 워커가 보내므로 상관없다. 옛 표가 비면 지우고, 그동안 `deliver`가 워커 한 바퀴도 같이 돈다.
+4. 되돌릴 때(워커가 죽어 있을 때 포함)는 위 줄을 다시 켜면 된다.
 
 ### 웹훅 붙이기(사이트마다)
 
@@ -478,7 +493,7 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 - **의존**: `backend/pyproject.toml`의 `[tool.uv.sources]`가 공개 저장소 `sandcorporation/sandcorp-kit`의 `django/` 하위 패키지를 https git으로 받는다(자격증명·build-args 없음). 판은 키트 태그 `django-vX.Y.Z`(지금 `django-v0.1.0`)로 고정한다. 이미지 build 단계에만 `git`이 들어간다(runtime 이미지에는 없다).
 - **켜진 모듈**: `sandcorp_kit.core`·`sandcorp_kit.jobs`(주기 작업, 새 테이블 `kit_jobs_*`; 웹훅 전송은 jobs에 없다)(단일 테넌트, `SANDCORP_KIT = {"TENANCY": "single"}`). 새 테이블은 앱 라벨 `kit_core`로 추가된다(기존 테이블 무변경). `default` 테넌트 한 행은 키트가 처음 필요로 할 때 만든다.
 - **되돌리기**: 코드만 옛 이미지로 돌리면 된다(옛 코드는 새 테이블을 쓰지 않는다). 테이블까지 지우려면 `manage.py migrate kit_core zero` — Outbox 행이 없을 때만.
-- `/healthz`·`/readyz`는 아직 라우팅하지 않는다(워커가 뜨기 전이라 503이 된다). 컨테이너 상태 확인은 `/api/health` 그대로.
+- 키트 `/healthz`(프로세스)·`/readyz`(DB·Outbox 적체·워커 박동 90초·운영 설정)는 라우팅돼 있다(#170). `/readyz`는 **배포 뒤 확인 전용**이라 `deploy.sh`가 워커 교체 뒤에 한 번 부르고, 워커가 아직 안 뜬 상태에서는 503(`worker: stale`)이 정상이다. web 컨테이너의 healthcheck는 `/api/health`(DB 왕복만) 그대로다 — 워커가 먼저 안 뜬 배포에서 web이 영원히 unhealthy가 되지 않게 한다. 호스트 헤더는 `DJANGO_ALLOWED_HOSTS` 첫 값.
 
 ### 웹훅 URL 점검(`webhooks check-urls`)
 
