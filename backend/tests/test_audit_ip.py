@@ -39,6 +39,11 @@ def test_a_members_event_keeps_only_the_network(ip: str, expected: str, db: None
     assert AuditEvent.objects.get().ip == expected  # the row, not only the returned object
 
 
+def test_a_members_social_login_is_cut_down_too(db: None) -> None:
+    # `login.*` is not the owner's password kinds: only those six keep the address.
+    assert stored(audit.SOCIAL_LOGIN_SUCCEEDED, MEMBER_SUB, REAL) == "203.0.113.0"
+
+
 @pytest.mark.parametrize("ip", [REAL, REAL_V6, ""])
 @pytest.mark.parametrize(
     "actor",
@@ -100,16 +105,16 @@ def test_behind_a_proxy_the_owners_event_keeps_the_exact_address(
 
 
 @pytest.mark.parametrize(
-    ("forwarded", "who"),
+    "forwarded",
     [
-        (None, PROXY),  # no header: the direct peer
-        ("", PROXY),
-        ("not an address", PROXY),  # broken: the direct peer, never the header's text
-        (f"{REAL}:4242", PROXY),  # a port is not an address
+        None,  # no header: the direct peer
+        "",
+        "not an address",  # broken: the direct peer, never the header's text
+        f"{REAL}:4242",  # a port is not an address
     ],
 )
 def test_a_missing_or_broken_header_falls_back_to_the_direct_peer(
-    member_client: Client, forwarded: str | None, who: str
+    member_client: Client, forwarded: str | None
 ) -> None:
     logout(member_client, forwarded=forwarded)
     assert AuditEvent.objects.get(kind=audit.LOGOUT).ip == "172.17.0.0"  # PROXY cut to its /24

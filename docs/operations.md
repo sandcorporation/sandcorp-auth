@@ -161,7 +161,7 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 
 admin → 감사 사건(`/<admin>/audit/auditevent/`). 읽기 전용(추가·수정·삭제 없음). 오른쪽 필터로 `kind`·`actor`·날짜, 위 검색, 날짜 계층으로 좁힌다. 열: 시각·kind·actor·client_id·ip(상세는 행을 연다).
 
-**ip 열의 저장 형식(#173, ADR 0004)**: 행위자(`actor`)가 일반 사용자 `sub`(`m_…`)인 사건은 IPv4 /24(`203.0.113.0`)·IPv6 /48(`2001:db8:1234::`)로 줄여 저장하고(키트 `sandcorp_kit.audit.ip.store`, `SANDCORP_KIT["AUDIT"]["IP_STORAGE"] = "truncate"`), 대표·기계 클라이언트·행위자 없는 사건(로그인 실패·잠금, 소셜 로그인 실패, 클라이언트 등록)은 원본이다. 비밀번호 로그인 kind(`login.*`)는 입력한 이름과 상관없이 원본이다. 이 변경 전에 쌓인 행은 그대로(원본)이고 1년 정책이나 탈퇴 때 지워진다. 새 운영 설정·마이그레이션은 없다.
+**ip 열의 저장 형식(#173, ADR 0004)**: 행위자(`actor`)가 일반 사용자 `sub`(`m_…`)인 사건은 IPv4 /24(`203.0.113.0`)·IPv6 /48(`2001:db8:1234::`)로 줄여 저장하고(키트 `sandcorp_kit.audit.ip.store`, `SANDCORP_KIT["AUDIT"]["IP_STORAGE"] = "truncate"`), 대표·기계 클라이언트·행위자 없는 사건(로그인 실패·잠금, 소셜 로그인 실패, 클라이언트 등록)은 원본이다. 비밀번호 로그인 화면의 kind 6종(`login.password_failed`·`login.totp_failed`·`login.locked`·`login.delayed`·`login.succeeded`·`login.totp_enrolled`)은 입력한 이름과 상관없이 원본이다(회원 행위자의 `login.social_succeeded` 같은 소셜 로그인 kind는 줄여 저장한다). 회원 토큰의 재사용 탐지(`token.reuse_detected`·`token.code_reuse_detected`)도 행위자가 회원이므로 /24·/48이다. 이 변경 전에 쌓인 행은 그대로(원본)이고 1년 정책이나 탈퇴 때 지워진다. 새 운영 설정·마이그레이션은 없다.
 
 | kind | 뜻 |
 | --- | --- |
