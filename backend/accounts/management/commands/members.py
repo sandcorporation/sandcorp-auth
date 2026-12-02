@@ -29,16 +29,17 @@ class Command(BaseCommand):
             self._merge(str(options["source"]), str(options["target"]), bool(options["dry_run"]))
             return
         dry_run = bool(options["dry_run"])
-        report = purge_withdrawn(dry_run=dry_run)
         verb = "지울 대상" if dry_run else "지웠습니다"
-        self.stdout.write(f"탈퇴 계정 {len(report.members)}개 {verb}")
-        for sub in report.members:
-            self.stdout.write(f"  {sub}")
-        self.stdout.write(f"감사 기록(1년 지남) {report.audit_events}건")
-        self.stdout.write(f"끝난 웹훅 전송(30일 지남) {report.webhook_deliveries}건")
-        self.stdout.write(f"끝난 웹훅 Outbox 행(30일 지남) {report.webhook_outbox}건")
-        if not dry_run:
-            self.stdout.write(f"쉬는 요청 제한 카운터 {report.throttle_counters}건")
+        for outcome in purge_withdrawn(dry_run=dry_run).outcomes:
+            policy = outcome.policy
+            if dry_run and not policy.counted_on_dry_run:
+                continue
+            if policy.subject:
+                self.stdout.write(f"{policy.label} {outcome.count}{policy.unit} {verb}")
+                for subject in outcome.subjects:
+                    self.stdout.write(f"  {subject}")
+            else:
+                self.stdout.write(f"{policy.label} {outcome.count}{policy.unit}")
 
     def _merge(self, source: str, target: str, dry_run: bool) -> None:
         try:

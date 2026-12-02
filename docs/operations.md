@@ -37,6 +37,8 @@ docker compose -p sandcorp-auth -f docker-compose.prod.yml -f docker-compose.ora
 | `DJANGO_ADMIN_PATH` | 필수(사실상) | Django admin 경로. 생략하면 `admin/` | 추측하기 어려운 값. `python3 -c 'import secrets; print(secrets.token_urlsafe(12))'` |
 | `SITE_URL` | 선택 | 서비스 절대 URL = 토큰 `iss`·메타데이터 `issuer`. 끝 `/` 없이 | `https://auth.sandcorp.co.kr`(기본값과 같음) |
 | `SIGNING_KEY_ENCRYPTION_KEY` | 필수 | DB의 서명 개인 키를 암호화하는 Fernet 키. 없으면 기동 실패. **잃으면 서명 키를 못 푼다**(5절) | `docker run --rm sandcorp-auth-web:latest python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'`(이미지가 아직 없으면 `cryptography`가 깔린 아무 Python) |
+| `KIT_ENCRYPTION_KEYS` | 필수 | sandcorp-kit 키 묶음(`kid:키,kid:키…`, 키는 base64url 32바이트, **첫 키가 쓰기 키**). 서명 개인 키·TOTP 비밀·웹훅 비밀의 봉인 키(#171). 없으면 기동 실패. **잃으면 봉인된 비밀을 못 푼다**(5절) | 형식·만드는 법은 [키트 문서 「암호화」](https://github.com/sandcorporation/sandcorp-kit/blob/django-v0.4.0/spec/modules/privacy.md) |
+| `KIT_BLIND_INDEX_KEY` | 필수 | 키트 블라인드 인덱스 키(`id:키`). 이 앱은 인덱스를 안 쓰지만 키트가 키 묶음을 열 때 요구한다 | 위와 같음 |
 | `SESSION_AGE_SECONDS` | 선택 | 이 서비스의 로그인 세션 수명(초). 로그인 시각부터 세며 활동해도 늘지 않고 브라우저를 닫아도 유지된다 | 기본 `604800`(7일) |
 | `REFRESH_TOKEN_REUSE_GRACE_SECONDS` | 선택 | 리프레시 토큰 회전 뒤 같은 클라이언트의 같은 토큰을 재사용이 아닌 동시 갱신으로 보는 시간(초). 그 안에는 같은 새 토큰을 다시 준다. `0`이면 유예 없음 | 기본 `30` |
 | `TRUST_X_FORWARDED_FOR` | 선택 | 앞에 선 신뢰 프록시 수 N. 호출자 IP를 `X-Forwarded-For` **오른쪽에서 N번째** 값으로 본다(값이 모자라거나 주소가 아니면 `REMOTE_ADDR`). `0`이면 헤더를 무시한다. 요청 제한·감사 로그의 IP가 여기서 나온다. 예전 표기 `true`는 `1`, `false`는 `0` | 프록시 한 단이라 `1`(기본). 직접 노출할 때만 `0` |
@@ -284,6 +286,14 @@ docker exec sandcorp-auth-web-1 python manage.py dumpdata --natural-foreign --in
 
 `.env`는 비밀 보관소(비밀번호 관리자 등)에 통째로 둔다. DB 덤프와 `.env`를 같은 곳에 두지 않는다(덤프 안의 서명 키는 이 키로만 풀린다).
 
+**저장된 비밀의 봉인(#171)**: 서명 개인 키(`oauth.SigningKey`)·TOTP 비밀(`accounts.TotpDevice`)·웹훅 비밀(`oauth.Client`)은 두 열에 있다 — 옛 Fernet 열(`SIGNING_KEY_ENCRYPTION_KEY`)과 새 봉인 열(`…_sealed`, 키트 `EncryptedField`, `KIT_ENCRYPTION_KEYS`). **읽는 쪽은 Fernet 열이다**(모든 릴리스가 쓰는 열 — 겹쳐 배포나 되돌리기 동안 이전 릴리스가 웹훅 비밀을 회전하면 Fernet 열만 바뀌므로, 봉인 열을 믿으면 이전 비밀로 서명하게 된다). 쓸 때는 두 열을 모두 쓰고, 봉인 열은 행을 읽을 때 풀지 않는다(키 묶음이 틀려도 JWKS·클라이언트 조회·로그인은 멈추지 않고, 틀린 것은 `secrets status`가 알린다). 마이그레이션 `accounts.0009`·`oauth.0017`이 Fernet 열을 읽어 봉인 열을 채우고(이미 채운 행은 건너뜀, Fernet 열·서명 키 `kid`·공개 키·JWKS는 그대로) 열마다 `filled/skipped/failed` 한 줄을 찍으며, 읽지 못하는 값이 있으면 멈춘다(값은 출력하지 않는다. Fernet 값이 깨져 있으면 migrate가 멈추고 web은 바뀌지 않는다). 옛 열과 `SIGNING_KEY_ENCRYPTION_KEY`를 지우고 봉인 열을 읽는 쪽으로 옮기는 것은 별도 정리 티켓(#186)이고, 그 전에 `secrets reseal` 뒤 어긋남 0이어야 한다.
+
+- **배포 전**: 운영 `.env`(web·worker)에 `KIT_ENCRYPTION_KEYS`·`KIT_BLIND_INDEX_KEY`를 넣는다. 없으면 migrate가 web 교체 전에 멈춘다. (이전 이미지에는 `secrets` 명령이 없어 병합 전에 `secrets status`를 돌릴 수 없다.)
+- **배포 뒤**: migrate 로그의 열별 `filled/skipped/failed`를 본다(`failed=0`), 이어서 `docker exec -it sandcorp-auth-web-1 python manage.py secrets status` — **읽기만 한다.** 열마다 채울 행(`to_fill`)·건너뛸 행·읽지 못하는 행(`failed`)과, 봉인 열이 Fernet 값과 어긋난 행(`mismatch`)·열 수 없는 행(`unopenable`)·옛 키 행(`stale_key`), 키 id별 봉인 행 수를 본다. 읽지 못하는 값이나 어긋남이 있으면 종료 코드 1.
+- `manage.py secrets reseal` — 봉인 안 된 행을 채우고, 어긋난 행·열 수 없는 행·옛 키 행을 **Fernet 값에서** 쓰기 키로 다시 봉인한다. 읽은 Fernet 값이 그대로일 때만 쓰므로(그 사이 회전되면 건너뛰고 다음 실행이 맡는다) 몇 번 돌려도 같다. 겹쳐 배포나 되돌리기 동안 이전 릴리스가 비밀을 바꿨다면 이것을 돈다.
+- **키 회전**: 새 키를 `KIT_ENCRYPTION_KEYS` **맨 앞**에 두고(옛 키는 뒤에 남긴다) web·worker를 다시 띄운 뒤 `secrets reseal`. `secrets status`에서 옛 키 id의 행이 0이 되면 옛 키를 묶음에서 뺀다. **경고**: 아직 쓰이는 키 id를 빼거나 값을 잘못 넣으면 그 봉인 열을 열 수 없다 — 지금은 읽기가 Fernet 열이라 서비스는 멈추지 않지만 봉인 열이 쓸모없어지고(`unopenable`, `reseal`이 Fernet 값으로 고친다), 봉인 열을 읽는 #186 뒤에는 서비스 전체가 멈춘다. `secrets status`에서 그 키 id가 0일 때만 뺀다.
+- **롤백**: 새 열만 더했고 Fernet 열을 계속 쓰므로 이전 이미지로 돌리면 된다(마이그레이션 되돌림 불필요, 이전 이미지는 `KIT_*`가 없어도 돈다). 되돌린 동안 이전 릴리스가 비밀을 바꿨다면(웹훅 `--rotate-secret` 등) 다시 올린 뒤 `secrets reseal`.
+
 **`SIGNING_KEY_ENCRYPTION_KEY`를 잃었을 때**: DB의 서명 개인 키를 복호화할 수 없어 토큰 발급이 실패한다. 계정·클라이언트는 그대로이므로 새 키로 서명 키만 다시 만든다.
 
 1. 새 Fernet 키를 만들어 `.env`의 `SIGNING_KEY_ENCRYPTION_KEY`를 바꾸고 web을 다시 띄운다(Jenkins 재실행. 손으로 하려면 `ops/offhost-build.md`의 「이 저장소의 사정」대로 `AUTH_IMAGE`를 줘야 한다).
@@ -323,7 +333,7 @@ cp .env.example .env
 #          DJANGO_CSRF_TRUSTED_ORIGINS=http://127.0.0.1:18093
 #          SITE_URL=http://127.0.0.1:18093
 #          TRUST_X_FORWARDED_FOR=0
-#          SIGNING_KEY_ENCRYPTION_KEY=<새 Fernet 키>, DJANGO_SECRET_KEY·DB_PASSWORD 아무 값(DB_HOST는 무시된다 — 로컬 MySQL로 덮인다)
+#          SIGNING_KEY_ENCRYPTION_KEY=<새 Fernet 키>, KIT_ENCRYPTION_KEYS·KIT_BLIND_INDEX_KEY=<새 키 묶음>, DJANGO_SECRET_KEY·DB_PASSWORD 아무 값(DB_HOST는 무시된다 — 로컬 MySQL로 덮인다)
 #          AUTHLIB_INSECURE_TRANSPORT=1   ← 로컬 확인 때만(http로 /authorize·/token을 받게 한다). 운영 .env에는 절대 넣지 않는다
 make prod-local                      # = COMPOSE_PROJECT_NAME=sandcorp-auth-local COMPOSE_FILE=docker-compose.prod.yml:docker-compose.prod-local.yml bash deploy/deploy.sh (로컬 MySQL 포함)
 X="docker compose -p sandcorp-auth-local -f docker-compose.prod.yml exec web python manage.py"
@@ -427,6 +437,7 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
   3. **새 이미지로 일회용 컨테이너**를 띄워 `docker run --rm --env-file <.env> <새 이미지> python manage.py webhooks rollback-export`(먼저 `--dry-run`). Outbox의 대기·전송 중·`unknown` 행과, 이전 이미지가 처리기가 없어 `dead`로 끝낸 행(`처리기 없음`)을 한 트랜잭션에서 옛 표로 옮기고(`event_id`가 이미 있으면 건너뜀, `done`은 안 옮김) 옮긴 행은 Outbox에서 지워 두 번 보내지 않게 한다. 보내려다 실제로 실패해 `dead`가 된 행은 `--include-dead`를 줄 때만 옮긴다. 일회용 컨테이너는 DB 접속용 `.env`만 필요하고 포트를 열지 않는다.
   4. cron 줄 복구 — 이전 코드의 `webhooks deliver`가 옛 표를 보낸다.
 - `members purge`는 키트 주기 작업 `auth.members_purge`(매일 04:10 KST, `core/jobs.py`)로도 등록돼 있다(#167). 그 작업은 키트 워커(`kit_worker`)가 돌리므로 **워커 컨테이너가 뜨기 전에는 안 돌고 위 호스트 cron이 그대로 정리한다**. 둘이 같이 돌아도 같은 함수라 나중 쪽은 지울 것이 없다. 등록·이력 보기: `python manage.py kit_jobs list|history`, 지금 한 회차: `kit_jobs run auth.members_purge`. 요 줄의 호스트 cron은 워커가 뜨고 확인된 뒤 지운다.
+- 지우는 대상·기간은 코드의 정책 표(`services/withdrawal.py` `POLICIES`)가 정한다. `members purge`의 출력 줄과 주기 작업 결과(`members=… audit_events=…`)가 그 표의 정책마다 한 줄·한 항목이다 — 기간을 바꾸려면 표의 기간(과 위 보유 표·ADR 0004)을 함께 고친다.
 - `members purge`는 몇 번 돌려도 같다. 먼저 `--dry-run`으로 대상(`sub` 목록·건수)을 볼 수 있다. cron을 며칠 놓쳐도 다음 실행이 밀린 것을 지운다 — 다만 약관이 「30일 뒤 삭제」라 하루 넘게 놓치지 않게 로그를 본다.
 
 ### 워커 전환 뒤 cron 줄 지우기(#170, 운영 담당)
@@ -494,8 +505,9 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 
 인프라 조각(시각·난수·외부 호출 관문·주기 작업)만 키트 `sandcorp-kit`이 맡는다. 인가 서버·계정·토큰·서명·요청 제한은 이 앱 것 그대로다.
 
-- **의존**: `backend/pyproject.toml`의 `[tool.uv.sources]`가 공개 저장소 `sandcorporation/sandcorp-kit`의 `django/` 하위 패키지를 https git으로 받는다(자격증명·build-args 없음). 판은 키트 태그 `django-vX.Y.Z`(지금 `django-v0.1.0`)로 고정한다. 이미지 build 단계에만 `git`이 들어간다(runtime 이미지에는 없다).
+- **의존**: `backend/pyproject.toml`의 `[tool.uv.sources]`가 공개 저장소 `sandcorporation/sandcorp-kit`의 `django/` 하위 패키지를 https git으로 받는다(자격증명·build-args 없음). 판은 키트 태그 `django-vX.Y.Z`(지금 `django-v0.4.0`)로 고정한다. 이미지 build 단계에만 `git`이 들어간다(runtime 이미지에는 없다).
 - **켜진 모듈**: `sandcorp_kit.core`·`sandcorp_kit.jobs`(주기 작업, 새 테이블 `kit_jobs_*`; 웹훅 전송은 jobs에 없다)(단일 테넌트, `SANDCORP_KIT = {"TENANCY": "single"}`). 새 테이블은 앱 라벨 `kit_core`로 추가된다(기존 테이블 무변경). `default` 테넌트 한 행은 키트가 처음 필요로 할 때 만든다.
+- **0.4.0(#185)**: 켠 모듈(core·jobs)에는 새 마이그레이션이 없다(0.4.0의 새 마이그레이션은 storage·documents·payments·privacy·notify·auth 앱 것이고 이 앱은 그 앱을 켜지 않는다). 새 설정·키도 필요 없다 — 웹훅 비밀·암호화 키(`KIT_ENCRYPTION_KEYS` 등)는 `kit_notify`를 쓸 때만이고, 이 앱의 웹훅은 jobs Outbox다. 시스템 점검은 `check`가 이슈 없음, `check --deploy`는 위 의도한 셋(W005·W008·W021)뿐이다.
 - **되돌리기**: 코드만 옛 이미지로 돌리면 된다(옛 코드는 새 테이블을 쓰지 않는다). 테이블까지 지우려면 `manage.py migrate kit_core zero` — Outbox 행이 없을 때만.
 - 키트 `/healthz`(프로세스)·`/readyz`(DB·Outbox 적체·워커 박동 90초·운영 설정)는 라우팅돼 있다(#170). `/readyz`는 **배포 뒤 확인 전용**이라 `deploy.sh`가 워커 교체 뒤에 한 번 부르고, 워커가 아직 안 뜬 상태에서는 503(`worker: stale`)이 정상이다. web 컨테이너의 healthcheck는 `/api/health`(DB 왕복만) 그대로다 — 워커가 먼저 안 뜬 배포에서 web이 영원히 unhealthy가 되지 않게 한다. 호스트 헤더는 `DJANGO_ALLOWED_HOSTS` 첫 값.
 

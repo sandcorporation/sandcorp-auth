@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.db import models
 
+from core.sealed_field import SealedField
+
 
 class TotpDevice(models.Model):
     """The owner's TOTP authenticator. `confirmed_at` is null until a first code is accepted:
@@ -10,6 +12,8 @@ class TotpDevice(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="totp_device"
     )
     secret_encrypted = models.BinaryField()
+    # Sealed with sandcorp-kit's `EncryptedField` too (#171); see `oauth.SigningKey`.
+    secret_sealed = SealedField(null=True, blank=True, editable=False)  # type: ignore[misc]
     created_at = models.DateTimeField()
     confirmed_at = models.DateTimeField(null=True, blank=True)
     # Time-step counter of the last accepted code; codes at or before it are refused (no replay).

@@ -30,6 +30,17 @@ SKIP: dict[str, dict[str, str]] = {
     },
     "resource": {
         "tenant_not_string": "the `tenant` claim is the kit's; this server's tokens have none",
+        **{
+            name: (
+                "`scope_map` is the kit resource server's issuer-scope mapping (kit_auth); "
+                "this app is the issuer and keeps its scopes as issued"
+            )
+            for name in (
+                "scope_map_flat_scope",
+                "scope_map_string_value_is_one_pattern",
+                "scope_map_leaves_other_scopes",
+            )
+        },
     },
     "social": {
         **{

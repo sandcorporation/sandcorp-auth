@@ -16,11 +16,7 @@ MEMBERS_PURGE = "auth.members_purge"
 
 def summarize(report: PurgeReport) -> str:
     """The run's one-line result, kept in the kit's job history (counts only, no accounts)."""
-    return (
-        f"members={len(report.members)} audit_events={report.audit_events} "
-        f"webhook_deliveries={report.webhook_deliveries} webhook_outbox={report.webhook_outbox} "
-        f"throttle_counters={report.throttle_counters}"
-    )
+    return " ".join(f"{outcome.policy.name}={outcome.count}" for outcome in report.outcomes)
 
 
 # 04:10 KST every day. `scope="global"`: the auth server has no per-tenant work (the default
