@@ -114,11 +114,28 @@ def test_old_image_without_a_worker_stops_the_worker_instead_of_waiting_for_it()
     end the pending rows as dead) nor wait for a health check that cannot pass."""
     text = SCRIPT.read_text()
 
-    probe = position(text, r"exec -T web python manage\.py worker_health --help")
+    probe = position(text, r"grep -qx worker_health")
     replace = position(text, r"up -d \$BUILD_FLAG --no-deps --force-recreate worker")
     stop = position(text, r"stop worker")
     assert position(text, r"config --services \| grep -qx worker") < probe < replace < stop
     assert "rollback-export" in text  # the message that points at the next step
+
+
+def test_worker_support_is_told_by_the_command_list_and_a_failed_probe_fails_the_deploy() -> None:
+    """The exit code of `worker_health --help` also fails for an exec error or an OOM kill, which
+    would read as "an image without a worker" and take a healthy worker down. The script lists the
+    commands, looks for the name, and stops when the listing itself fails."""
+    text = SCRIPT.read_text()
+
+    assert "worker_health --help" not in text
+    listing = position(
+        text, r"commands=\$\(compose exec -T web python manage\.py help --commands\) \|\| \{"
+    )
+    failing = text.index("exit 1", listing)
+    decision = position(text, r'if grep -qx worker_health <<<"\$commands"; then')
+    assert listing < failing < decision  # the listing's failure ends the script before the decision
+    # Not `... | grep -q`: under pipefail grep's early exit would be a SIGPIPE failure.
+    assert not re.search(r"\|\s*grep -qx worker_health", text)
 
 
 def test_readyz_failure_prints_the_checks() -> None:

@@ -87,7 +87,13 @@ if compose config --services | grep -qx worker; then
   # 워커 이전 이미지(되돌리기)에는 worker_health가 없다. 그 이미지로 워커를 띄우면 auth.webhook
   # 처리기가 없어 대기 중인 웹훅 행을 곧바로 dead로 끝내고 healthcheck도 영영 통과하지 못한다.
   # 그래서 새 이미지로 떠 있던 워커를 내리고 건너뛴다(남은 행은 rollback-export로 옛 표로).
-  if compose exec -T web python manage.py worker_health --help >/dev/null 2>&1; then
+  # 판별은 명령 목록에서 이름을 찾는다. 목록을 못 얻은 것(exec 실패·OOM 등)은 「워커 없는 이미지」가
+  # 아니라 배포 실패다. (here-string: pipefail 아래에서 grep -q가 SIGPIPE를 만들지 않게.)
+  commands=$(compose exec -T web python manage.py help --commands) || {
+    echo "web에서 manage.py 명령 목록을 얻지 못했다 — 워커 지원 여부를 알 수 없어 배포를 멈춘다" >&2
+    exit 1
+  }
+  if grep -qx worker_health <<<"$commands"; then
     echo "== worker 교체"
     compose up -d $BUILD_FLAG --no-deps --force-recreate worker
     wait_healthy worker
