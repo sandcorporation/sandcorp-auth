@@ -41,10 +41,8 @@ class SigningKey(models.Model):
     kid = models.CharField(max_length=64, unique=True)
     # base64url (no padding) of the raw 32-byte public key: the JWK `x` value.
     public_key = models.CharField(max_length=64)
-    # Fernet(SIGNING_KEY_ENCRYPTION_KEY) token of the raw 32-byte private key.
-    private_key_encrypted = models.BinaryField()
-    # The same seed sealed with sandcorp-kit's `EncryptedField` (#171); both are written, the
-    # Fernet one goes away in a later step. Null: not sealed yet (`manage.py secrets reseal`).
+    # The raw 32-byte private key, base64 and sealed with sandcorp-kit's `EncryptedField` (#171,
+    # #186). A `SealedField`: loading a row does not open it (`services.crypto.open_sealed`).
     private_key_sealed = SealedField(null=True, blank=True, editable=False)  # type: ignore[misc]  # kit field is typed non-null
     created_at = models.DateTimeField()
     active = models.BooleanField(default=False)
@@ -152,8 +150,8 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
         help_text="켜면 대표 말고 일반 사용자(소셜 로그인 계정)도 이 클라이언트로 로그인한다. "
         "일반 사용자는 login·openid·profile·email 스코프만 받는다.",
     )
-    # user.deleted webhook (#39, ADR 0004): where to POST it, and the HMAC secret encrypted
-    # with SIGNING_KEY_ENCRYPTION_KEY (HMAC needs the secret itself, so it is not hashed).
+    # user.deleted webhook (#39, ADR 0004): where to POST it, and the HMAC secret sealed
+    # in `webhook_secret_sealed` (HMAC needs the secret itself, so it is not hashed).
     webhook_url = models.URLField(
         "웹훅 URL",
         max_length=500,
@@ -162,7 +160,6 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
         help_text="탈퇴한 사용자를 알리는 user.deleted 웹훅을 받을 https 주소. "
         "비우면 보내지 않는다.",
     )
-    webhook_secret_encrypted = models.BinaryField(null=True, blank=True, editable=False)
     webhook_secret_sealed = SealedField(null=True, blank=True, editable=False)  # type: ignore[misc]
     # "Login info" (#102, ADR 0007): a public client the owner registered (`manage.py clients
     # create-public --login-info`) for a program on one PC that listens on loopback. Only then

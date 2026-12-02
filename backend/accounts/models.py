@@ -11,8 +11,7 @@ class TotpDevice(models.Model):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="totp_device"
     )
-    secret_encrypted = models.BinaryField()
-    # Sealed with sandcorp-kit's `EncryptedField` too (#171); see `oauth.SigningKey`.
+    # The TOTP secret sealed with sandcorp-kit's `EncryptedField` (#171); see `oauth.SigningKey`.
     secret_sealed = SealedField(null=True, blank=True, editable=False)  # type: ignore[misc]
     created_at = models.DateTimeField()
     confirmed_at = models.DateTimeField(null=True, blank=True)

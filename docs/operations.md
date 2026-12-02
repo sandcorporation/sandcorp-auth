@@ -288,17 +288,19 @@ docker exec sandcorp-auth-web-1 python manage.py dumpdata --natural-foreign --in
 
 `.env`는 비밀 보관소(비밀번호 관리자 등)에 통째로 둔다. DB 덤프와 `.env`를 같은 곳에 두지 않는다(덤프 안의 서명 키는 이 키로만 풀린다).
 
-**저장된 비밀의 봉인(#171)**: 서명 개인 키(`oauth.SigningKey`)·TOTP 비밀(`accounts.TotpDevice`)·웹훅 비밀(`oauth.Client`)은 두 열에 있다 — 옛 Fernet 열(`SIGNING_KEY_ENCRYPTION_KEY`)과 새 봉인 열(`…_sealed`, 키트 `EncryptedField`, `KIT_ENCRYPTION_KEYS`). **읽는 쪽은 Fernet 열이다**(모든 릴리스가 쓰는 열 — 겹쳐 배포나 되돌리기 동안 이전 릴리스가 웹훅 비밀을 회전하면 Fernet 열만 바뀌므로, 봉인 열을 믿으면 이전 비밀로 서명하게 된다). 쓸 때는 두 열을 모두 쓰고, 봉인 열은 행을 읽을 때 풀지 않는다(키 묶음이 틀려도 JWKS·클라이언트 조회·로그인은 멈추지 않고, 틀린 것은 `secrets status`가 알린다). 마이그레이션 `accounts.0009`·`oauth.0017`이 Fernet 열을 읽어 봉인 열을 채우고(이미 채운 행은 건너뜀, Fernet 열·서명 키 `kid`·공개 키·JWKS는 그대로) 열마다 `filled/skipped/failed` 한 줄을 찍으며, 읽지 못하는 값이 있으면 멈춘다(값은 출력하지 않는다. Fernet 값이 깨져 있으면 migrate가 멈추고 web은 바뀌지 않는다). 옛 열과 `SIGNING_KEY_ENCRYPTION_KEY`를 지우고 봉인 열을 읽는 쪽으로 옮기는 것은 별도 정리 티켓(#186)이고, 그 전에 `secrets reseal` 뒤 어긋남 0이어야 한다.
+**저장된 비밀의 봉인(#171, #186 단계 1)**: 서명 개인 키(`oauth.SigningKey`)·TOTP 비밀(`accounts.TotpDevice`)·웹훅 비밀(`oauth.Client`)은 봉인 열(`…_sealed`, 키트 `EncryptedField`, 키 묶음 `KIT_ENCRYPTION_KEYS`) 하나에만 쓰고 읽는다. 봉인 열은 행을 읽을 때 풀지 않는다(키 묶음이 틀려도 JWKS·클라이언트 조회·로그인 화면은 멈추지 않고, 비밀 자체가 필요한 서명·TOTP 검사·웹훅 서명만 실패한다 — 틀린 것은 `secrets status`가 알린다). 옛 Fernet 열(`private_key_encrypted`·`secret_encrypted`·`webhook_secret_encrypted`)은 #186 단계 1에서 **모델에서 빠졌다** — DB 열은 남아 있고(nullable, 값은 그대로) 다음 릴리스(단계 2)가 지운다. `SIGNING_KEY_ENCRYPTION_KEY`는 단계 1에서는 아직 필수(채우기 마이그레이션 `accounts.0009`·`oauth.0017`이 옛 열을 읽는다 — 이미 봉인된 운영 DB에서는 채울 행이 없다)이고 단계 2에서 뺀다.
 
-- **배포 전**: 운영 `.env`(web·worker)에 `KIT_ENCRYPTION_KEYS`·`KIT_BLIND_INDEX_KEY`를 넣는다. 없으면 migrate가 web 교체 전에 멈춘다. (이전 이미지에는 `secrets` 명령이 없어 병합 전에 `secrets status`를 돌릴 수 없다.)
-- **배포 뒤**: migrate 로그의 열별 `filled/skipped/failed`를 본다(`failed=0`), 이어서 `docker exec -it sandcorp-auth-web-1 python manage.py secrets status` — **읽기만 한다.** 열마다 채울 행(`to_fill`)·건너뛸 행·읽지 못하는 행(`failed`)과, 봉인 열이 Fernet 값과 어긋난 행(`mismatch`)·열 수 없는 행(`unopenable`)·옛 키 행(`stale_key`), 키 id별 봉인 행 수를 본다. 읽지 못하는 값이나 어긋남이 있으면 종료 코드 1.
-- `manage.py secrets reseal` — 봉인 안 된 행을 채우고, 어긋난 행·열 수 없는 행·옛 키 행을 **Fernet 값에서** 쓰기 키로 다시 봉인한다. 읽은 Fernet 값이 그대로일 때만 쓰므로(그 사이 회전되면 건너뛰고 다음 실행이 맡는다) 몇 번 돌려도 같다. 겹쳐 배포나 되돌리기 동안 이전 릴리스가 비밀을 바꿨다면 이것을 돈다.
-- **키 회전**: 새 키를 `KIT_ENCRYPTION_KEYS` **맨 앞**에 두고(옛 키는 뒤에 남긴다) web·worker를 다시 띄운 뒤 `secrets reseal`. `secrets status`에서 옛 키 id의 행이 0이 되면 옛 키를 묶음에서 뺀다. **경고**: 아직 쓰이는 키 id를 빼거나 값을 잘못 넣으면 그 봉인 열을 열 수 없다 — 지금은 읽기가 Fernet 열이라 서비스는 멈추지 않지만 봉인 열이 쓸모없어지고(`unopenable`, `reseal`이 Fernet 값으로 고친다), 봉인 열을 읽는 #186 뒤에는 서비스 전체가 멈춘다. `secrets status`에서 그 키 id가 0일 때만 뺀다.
-- **롤백**: 새 열만 더했고 Fernet 열을 계속 쓰므로 이전 이미지로 돌리면 된다(마이그레이션 되돌림 불필요, 이전 이미지는 `KIT_*`가 없어도 돈다). 되돌린 동안 이전 릴리스가 비밀을 바꿨다면(웹훅 `--rotate-secret` 등) 다시 올린 뒤 `secrets reseal`.
+- **배포 전**: 운영 `.env`(web·worker)에 `KIT_ENCRYPTION_KEYS`·`KIT_BLIND_INDEX_KEY`가 있어야 한다(없으면 기동 실패). 병합 전에 DB 덤프를 받는다.
+- **배포 뒤**: `docker exec -it sandcorp-auth-web-1 python manage.py secrets status` — **읽기만 한다.** 열마다 봉인된 행(`rows`)·비밀이 있어야 하는데 비어 있는 행(`empty`)·열 수 없는 행(`unopenable`)·옛 키로 봉인된 행(`stale_key`)과 키 id별 행 수를 본다. 비었거나 열 수 없는 행이 있으면 종료 코드 1.
+- `manage.py secrets reseal` — 옛 키로 봉인된 행을 현재 쓰기 키로 다시 봉인한다(키 회전). 열 수 없는 행은 다른 사본이 없어 세기만 한다(종료 코드 1). 몇 번 돌려도 같다.
+- **키 회전**: 새 키를 `KIT_ENCRYPTION_KEYS` **맨 앞**에 두고(옛 키는 뒤에 남긴다) web·worker를 다시 띄운 뒤 `secrets reseal`. `secrets status`에서 옛 키 id의 행이 0이 되면 옛 키를 묶음에서 뺀다. **경고**: 아직 쓰이는 키 id를 빼거나 값을 잘못 넣으면 그 비밀은 열 수 없다(서명 키라면 토큰 발급이 멈춘다) — `secrets status`에서 그 키 id가 0일 때만 뺀다.
+- **롤백(단계 1)**: 이전 이미지(#188, 두 열을 쓴다)로 돌려도 옛 열의 값이 그대로라 배포 이전부터 있던 행은 읽힌다. 마이그레이션 되돌림은 필요 없다. 단계 1 이미지는 **봉인 열만** 바꾸므로, 그 동안 아래를 했다면 옛 열이 비었거나 이전 값이라 이전 이미지가 틀리게 동작한다. 그래서 단계 1이 도는 동안은 `signing_keys rotate`·`owner reset-totp`(TOTP 재등록)·`clients webhook`(admin의 웹훅 설정·회전 포함)을 하지 않는다.
+  - **새 행**(서명 키 회전, TOTP 재등록, 웹훅을 처음 설정): 옛 열이 비어 있다. 서명 키는 토큰 발급 오류, TOTP는 로그인 오류다. 되돌린 뒤 이전 이미지에서 `signing_keys rotate`·`owner reset-totp`(다음 로그인에 다시 등록)를 한 번 더 한다(그 이미지가 두 열을 모두 쓴다).
+  - **웹훅 비밀을 바꾼 기존 클라이언트**(`--rotate-secret`, 또는 `--remove` 뒤 다시 `--url`): 옛 열에 **이전 비밀이 그대로 남아** 이전 이미지가 이전 비밀로 조용히 서명하고, 받는 쪽은 새 비밀이라 서명 검증이 실패한다(`user.deleted`·`user.merged`가 재시도 끝에 dead). 같은 `--url` 명령은 비밀을 새로 만들지 않아 고쳐지지 않는다. 되돌린 뒤 이전 이미지에서 `clients webhook --client-id=<id> --rotate-secret`을 하고 새 비밀을 사이트에 다시 전달한다. **그 전에는 이전 이미지의 `secrets reseal`을 돌지 않는다**(봉인 열의 새 비밀을 옛 열의 이전 비밀로 덮는다).
 
-**`SIGNING_KEY_ENCRYPTION_KEY`를 잃었을 때**: DB의 서명 개인 키를 복호화할 수 없어 토큰 발급이 실패한다. 계정·클라이언트는 그대로이므로 새 키로 서명 키만 다시 만든다.
+**`SIGNING_KEY_ENCRYPTION_KEY`를 잃었을 때**: (#186 단계 1부터) 운영 중에는 영향이 없다 — 서명 키·TOTP·웹훅 비밀은 `KIT_ENCRYPTION_KEYS`의 봉인 열이고, 이 키는 옛 열을 읽는 채우기 마이그레이션(봉인 안 된 행이 있을 때만)에만 쓰인다. 서명 키를 회전하지 않는다. 아래 절차는 **`KIT_ENCRYPTION_KEYS`를 잃어** 봉인된 서명 개인 키를 열 수 없을 때의 것이다(단계 2에서 이 기준으로 다시 쓴다). 계정·클라이언트는 그대로이므로 새 키로 서명 키만 다시 만든다.
 
-1. 새 Fernet 키를 만들어 `.env`의 `SIGNING_KEY_ENCRYPTION_KEY`를 바꾸고 web을 다시 띄운다(Jenkins 재실행. 손으로 하려면 `ops/offhost-build.md`의 「이 저장소의 사정」대로 `AUTH_IMAGE`를 줘야 한다).
+1. 새 키 묶음을 만들어 `.env`의 `KIT_ENCRYPTION_KEYS`를 바꾸고 web·worker를 다시 띄운다(Jenkins 재실행. 손으로 하려면 `ops/offhost-build.md`의 「이 저장소의 사정」대로 `AUTH_IMAGE`를 줘야 한다).
 2. `manage signing_keys rotate` — 새 활성 키가 생기고 옛 키는 은퇴한다. 옛 키로 서명된 토큰은 어차피 검증할 수 없게 된 것이니 기다릴 것은 없다.
 3. 사이트는 모르는 `kid`를 만나면 JWKS를 다시 받으므로 따로 할 일은 없다. 이미 나간 액세스 토큰은 무효가 되고, 리프레시 토큰(DB 저장, 서명과 무관)은 그대로 쓸 수 있다.
 

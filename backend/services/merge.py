@@ -105,7 +105,7 @@ def merge_member_into_owner(
             TermsAgreement.objects.filter(user=source).select_related("document").order_by("pk")
         )
         clients = list(Client.objects.filter(consents__user=source).distinct().order_by("pk"))
-        hooked = [c for c in clients if c.webhook_url and c.webhook_secret_encrypted is not None]
+        hooked = [c for c in clients if c.webhook_url and c.webhook_secret_sealed is not None]
         combined = [c for c in consents if (c.client_id, c.resource_id) in existing]
         report = MergeReport(
             from_sub=source.username,

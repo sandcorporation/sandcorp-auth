@@ -3,7 +3,7 @@ consented to, and `user.merged` (#100), sent to the clients a member merged into
 consented to (the member's data moves to `to_sub`; nothing is to be deleted).
 
 - A client has a webhook URL and a secret (`set_webhook`). The secret is shown once and stored
-  encrypted with SIGNING_KEY_ENCRYPTION_KEY: HMAC needs the secret itself.
+  sealed with KIT_ENCRYPTION_KEYS: HMAC needs the secret itself.
 - Withdrawal does not call anyone: `enqueue_user_deleted` writes one sandcorp-kit Outbox row
   (topic `auth.webhook`, #169) per client in the withdrawal's transaction, and the kit worker
   (`kit_worker`, or `manage.py webhooks deliver` from cron until the worker runs) sends the rows
@@ -37,7 +37,7 @@ from adapters.randomness import get_randomness
 from adapters.webhook_http import get_webhook_http
 from oauth.models import Client, WebhookDelivery
 from services import audit
-from services.crypto import open_secret, seal
+from services.crypto import open_sealed, pack
 from services.members import new_ulid
 
 USER_DELETED: Final = "user.deleted"
@@ -102,17 +102,14 @@ def set_webhook(
         client.webhook_url = url
         fields.append("webhook_url")
         if not url:
-            client.webhook_secret_encrypted = None
             client.webhook_secret_sealed = None  # type: ignore[assignment]
-            fields += ["webhook_secret_encrypted", "webhook_secret_sealed"]
+            fields.append("webhook_secret_sealed")
     secret: str | None = None
-    needs_secret = bool(client.webhook_url) and client.webhook_secret_encrypted is None
+    needs_secret = bool(client.webhook_url) and client.webhook_secret_sealed is None
     if client.webhook_url and (rotate_secret or needs_secret):
         secret = get_randomness().token_bytes(SECRET_BYTES).hex()
-        sealed = seal(secret.encode())
-        client.webhook_secret_encrypted = sealed.legacy
-        client.webhook_secret_sealed = sealed.sealed
-        fields += ["webhook_secret_encrypted", "webhook_secret_sealed"]
+        client.webhook_secret_sealed = pack(secret.encode())
+        fields.append("webhook_secret_sealed")
     if fields:
         client.save(update_fields=sorted(set(fields)))
         audit.record(
@@ -150,10 +147,9 @@ def blocked_reason(url: str) -> str | None:
 
 
 def webhook_secret(client: Client) -> str | None:
-    raw = client.webhook_secret_encrypted
-    if not client.webhook_url or raw is None:
+    if not client.webhook_url or client.webhook_secret_sealed is None:
         return None
-    return open_secret(raw).decode()
+    return open_sealed(client, "webhook_secret_sealed").decode()
 
 
 def sign(secret: str, timestamp: int, body: bytes) -> str:
@@ -193,7 +189,7 @@ def _enqueue(event_type: str, fields: dict[str, str], clients: list[Client]) -> 
     client when it sends. `tenant=None`: the auth server has no tenant context."""
     queued = 0
     for client in clients:
-        if not client.webhook_url or client.webhook_secret_encrypted is None:
+        if not client.webhook_url or client.webhook_secret_sealed is None:
             continue
         event_id = new_ulid()
         body = json.dumps({"id": event_id, "type": event_type, **fields}, separators=(",", ":"))

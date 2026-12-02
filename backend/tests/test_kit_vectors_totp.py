@@ -9,7 +9,7 @@ from django.contrib.auth.models import User
 from accounts.models import TotpDevice
 from adapters.clock import set_clock
 from services import totp
-from services.crypto import encrypt_secret
+from services.crypto import pack
 from tests.conftest import FrozenClock
 from tests.kit_vectors import Case, cases, check, load
 
@@ -33,7 +33,7 @@ def run(case: Case) -> None:
     owner = User.objects.create_user("owner")
     device = TotpDevice.objects.create(
         user=owner,
-        secret_encrypted=encrypt_secret(VECTOR["fixtures"]["secret_base32"].encode()),
+        secret_sealed=pack(VECTOR["fixtures"]["secret_base32"].encode()),
         created_at=datetime(2026, 1, 1, tzinfo=UTC),
         last_used_counter=case["last_step"] if case.get("last_step", -1) >= 0 else None,
     )
