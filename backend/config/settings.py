@@ -99,8 +99,10 @@ SILENCED_SYSTEM_CHECKS = ["mysql.W003"]
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # sandcorp-kit (django/ package of github.com/sandcorporation/sandcorp-kit). Only the core
-# module is on; /healthz and /readyz are routed in config/urls.py (#170).
-SANDCORP_KIT = {"TENANCY": "single"}
+# module is on; /healthz and /readyz are routed in config/urls.py (#170). `AUDIT.IP_STORAGE` is
+# read only by `sandcorp_kit.audit.ip.store`, which `services/audit.py` calls for a member's
+# events (#173); the `kit_audit` app itself stays off.
+SANDCORP_KIT = {"TENANCY": "single", "AUDIT": {"IP_STORAGE": "truncate"}}
 # The kit's system check `kit_core.E141` wants the default mail connection to be its guard. This
 # server sends no mail; the guard wraps Django's default SMTP backend
 # (`SANDCORP_KIT["EMAIL_BACKEND"]`).

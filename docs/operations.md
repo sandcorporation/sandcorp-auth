@@ -41,7 +41,7 @@ docker compose -p sandcorp-auth -f docker-compose.prod.yml -f docker-compose.ora
 | `KIT_BLIND_INDEX_KEY` | 필수 | 키트 블라인드 인덱스 키(`id:키`). 이 앱은 인덱스를 안 쓰지만 키트가 키 묶음을 열 때 요구한다 | 위와 같음 |
 | `SESSION_AGE_SECONDS` | 선택 | 이 서비스의 로그인 세션 수명(초). 로그인 시각부터 세며 활동해도 늘지 않고 브라우저를 닫아도 유지된다 | 기본 `604800`(7일) |
 | `REFRESH_TOKEN_REUSE_GRACE_SECONDS` | 선택 | 리프레시 토큰 회전 뒤 같은 클라이언트의 같은 토큰을 재사용이 아닌 동시 갱신으로 보는 시간(초). 그 안에는 같은 새 토큰을 다시 준다. `0`이면 유예 없음 | 기본 `30` |
-| `TRUST_X_FORWARDED_FOR` | 선택 | 앞에 선 신뢰 프록시 수 N. 호출자 IP를 `X-Forwarded-For` **오른쪽에서 N번째** 값으로 본다(값이 모자라거나 주소가 아니면 `REMOTE_ADDR`). `0`이면 헤더를 무시한다. 요청 제한·감사 로그의 IP가 여기서 나온다. 예전 표기 `true`는 `1`, `false`는 `0` | 프록시 한 단이라 `1`(기본). 직접 노출할 때만 `0` |
+| `TRUST_X_FORWARDED_FOR` | 선택 | 앞에 선 신뢰 프록시 수 N. 호출자 IP를 `X-Forwarded-For` **오른쪽에서 N번째** 값으로 본다(값이 모자라거나 주소가 아니면 `REMOTE_ADDR`). `0`이면 헤더를 무시한다. 요청 제한·감사 로그의 IP가 여기서 나온다(요청 제한은 원본, 감사 로그는 일반 사용자 사건만 /24·/48로 줄여 저장 — 아래 「감사 로그」). 예전 표기 `true`는 `1`, `false`는 `0` | 프록시 한 단이라 `1`(기본). 직접 노출할 때만 `0` |
 | `DJANGO_LOG_LEVEL` | 선택 | 루트 로그 수준 | 기본 `INFO` |
 | `GUNICORN_WORKERS` | 선택 | gunicorn 워커 수 | 기본 `2`(web은 cpus 0.6, 512MB) |
 | `DB_HOST` | 필수 | HeatWave 인스턴스의 사설 IP | OCI 콘솔의 DB 시스템 엔드포인트 |
@@ -160,6 +160,8 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 ### 감사 로그
 
 admin → 감사 사건(`/<admin>/audit/auditevent/`). 읽기 전용(추가·수정·삭제 없음). 오른쪽 필터로 `kind`·`actor`·날짜, 위 검색, 날짜 계층으로 좁힌다. 열: 시각·kind·actor·client_id·ip(상세는 행을 연다).
+
+**ip 열의 저장 형식(#173, ADR 0004)**: 행위자(`actor`)가 일반 사용자 `sub`(`m_…`)인 사건은 IPv4 /24(`203.0.113.0`)·IPv6 /48(`2001:db8:1234::`)로 줄여 저장하고(키트 `sandcorp_kit.audit.ip.store`, `SANDCORP_KIT["AUDIT"]["IP_STORAGE"] = "truncate"`), 대표·기계 클라이언트·행위자 없는 사건(로그인 실패·잠금, 소셜 로그인 실패, 클라이언트 등록)은 원본이다. 비밀번호 로그인 kind(`login.*`)는 입력한 이름과 상관없이 원본이다. 이 변경 전에 쌓인 행은 그대로(원본)이고 1년 정책이나 탈퇴 때 지워진다. 새 운영 설정·마이그레이션은 없다.
 
 | kind | 뜻 |
 | --- | --- |

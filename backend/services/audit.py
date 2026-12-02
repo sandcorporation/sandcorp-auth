@@ -8,8 +8,11 @@ look like one are refused.
 from collections.abc import Mapping
 from typing import Final
 
+from sandcorp_kit.audit.ip import store as store_ip
+
 from adapters.clock import get_clock
 from audit.models import AuditEvent
+from services.member_sub import is_member_sub
 
 type JSON = str | int | float | bool | None | list[JSON] | dict[str, JSON]
 
@@ -49,7 +52,32 @@ MEMBER_WITHDRAWN: Final = "member.withdrawn"
 MEMBER_PURGED: Final = "member.purged"
 MEMBER_MERGED: Final = "member.merged"
 
+# The password login form takes any name: the one typed there picks nothing about how its
+# address is kept (only the owner has a password), so these kinds always keep the address.
+OWNER_LOGIN_KINDS: Final = frozenset(
+    {
+        LOGIN_PASSWORD_FAILED,
+        LOGIN_TOTP_FAILED,
+        LOGIN_LOCKED,
+        LOGIN_DELAYED,
+        LOGIN_SUCCEEDED,
+        LOGIN_TOTP_ENROLLED,
+    }
+)
+
 SECRET_KEYS: Final = frozenset({"password", "code", "token", "secret", "otp"})
+
+
+def stored_ip(kind: str, actor: str, ip: str) -> str:
+    """The address as the log keeps it (ADR 0004). A member's event keeps the network only
+    (IPv4 /24, IPv6 /48; the kit's `audit.ip.store` with `AUDIT.IP_STORAGE = "truncate"`), because
+    a withdrawal only clears what `actor = sub` names and a trimmed address names no one. The
+    owner's, a machine client's and no-account events (a failed login, a registration) keep the
+    address as seen: they are what a security investigation reads, and the owner never withdraws.
+    The request limiter counts the exact address; it does not come through here."""
+    if is_member_sub(actor) and kind not in OWNER_LOGIN_KINDS:
+        return store_ip(ip)
+    return ip
 
 
 def record(
@@ -69,6 +97,6 @@ def record(
         kind=kind,
         actor=actor[:150],
         client_id=client_id,
-        ip=ip,
+        ip=stored_ip(kind, actor, ip),
         detail=detail,
     )
