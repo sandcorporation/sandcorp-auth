@@ -2,13 +2,13 @@
 
 #30(ADR [0002](../adr/0002-mysql-heatwave.md))을 운영에 내릴 때 조율자가 따르는 절차. 옛 compose의 Postgres(`sandcorp-auth-postgres-1`, 볼륨 `sandcorp-auth_pgdata`)에 있는 데이터를 OCI MySQL HeatWave의 빈 데이터베이스로 옮긴다. 명령은 oracle 호스트의 Jenkins 워크스페이스(`/var/jenkins_home/workspace/sandcorp-auth`)에서 친다고 본다.
 
-옮길 운영 데이터: 대표 계정(`auth.user`)·TOTP 장치·**서명 키(EdDSA, 암호화된 개인 키 BLOB)**·클라이언트(portfolio·news·oauth2-proxy 기밀 클라이언트, CIMD·DCR 공개 클라이언트)·리소스·스코프·동의·리프레시 토큰 family·리프레시 토큰·인가 코드·감사 로그·요청 제한 카운터.
+옮길 운영 데이터: 대표 계정(`auth.user`)·TOTP 장치·**서명 키(EdDSA, 봉인된 개인 키)**·클라이언트(portfolio·news·oauth2-proxy 기밀 클라이언트, CIMD·DCR 공개 클라이언트)·리소스·스코프·동의·리프레시 토큰 family·리프레시 토큰·인가 코드·감사 로그·요청 제한 카운터.
 
 ## 반드시 지킬 것: 서명 키가 그대로 옮겨져야 한다
 
-- 서명 키 행(`oauth.signingkey`의 `kid`·`public_key`·`private_key_encrypted`·`active`·`retired_at`)이 바이트 그대로 옮겨져야 **이미 발급된 액세스 토큰·ID 토큰과 사이트들이 캐시한 JWKS가 계속 유효하다.** 새 키를 만들지 않는다(`signing_keys create`·`rotate`를 이전 중에 부르지 않는다).
-- 개인 키는 `.env`의 `SIGNING_KEY_ENCRYPTION_KEY`(Fernet)로 암호화돼 있다. **이 값과 `DJANGO_SECRET_KEY`를 바꾸지 않는다.** 바꾸면 키를 풀지 못해 토큰 발급이 멈춘다.
-- `dumpdata`는 BinaryField를 base64로 쓰고 `loaddata`가 `longblob`에 그대로 넣는다(로컬 리허설에서 SHA-256 일치 확인, 아래 6절).
+- 서명 키 행(`oauth.signingkey`의 `kid`·`public_key`·`active`·`retired_at`)이 그대로 옮겨져야 **이미 발급된 액세스 토큰·ID 토큰과 사이트들이 캐시한 JWKS가 계속 유효하다.** 새 키를 만들지 않는다(`signing_keys create`·`rotate`를 이전 중에 부르지 않는다).
+- 개인 키는 `.env`의 `KIT_ENCRYPTION_KEYS`(키트 봉인 열 `private_key_sealed`)로 봉인돼 있다. **이 값과 `DJANGO_SECRET_KEY`를 바꾸지 않는다.** 바꾸면 키를 풀지 못해 토큰 발급이 멈춘다. 이전 뒤 `manage.py secrets status`로 세 열이 열리는지 본다(`unopenable=0`).
+- `dumpdata`는 봉인 열을 봉인된 채로 쓰고 `loaddata`가 같은 키 묶음으로 풀어 다시 봉인한다(암호문은 바뀌지만 값은 같다). 지문은 `kid`·`public_key`로 맞춘다(아래 2절·6절).
 
 ## 0. 준비
 
@@ -58,7 +58,7 @@ docker run --rm --env-file .env -e DJANGO_DEBUG=0 -e POSTGRES_HOST=postgres -e P
   UNION ALL SELECT 'oauth_consent', count(*) FROM oauth_consent UNION ALL SELECT 'oauth_refreshtoken', count(*) FROM oauth_refreshtoken
   UNION ALL SELECT 'oauth_refreshtokenfamily', count(*) FROM oauth_refreshtokenfamily UNION ALL SELECT 'oauth_resource', count(*) FROM oauth_resource
   UNION ALL SELECT 'oauth_scope', count(*) FROM oauth_scope UNION ALL SELECT 'oauth_signingkey', count(*) FROM oauth_signingkey;
-  SELECT kid, encode(sha256(private_key_encrypted), 'hex'), active FROM oauth_signingkey ORDER BY id;
+  SELECT kid, public_key, active FROM oauth_signingkey ORDER BY id;
   SQL
   curl -s https://auth.sandcorp.co.kr/.well-known/jwks.json > jwks-before.json   # web을 멈추기 전에 떠 두면 더 좋다
   ```
@@ -91,7 +91,7 @@ UNION ALL SELECT 'oauth_authorizationcode', count(*) FROM oauth_authorizationcod
 UNION ALL SELECT 'oauth_consent', count(*) FROM oauth_consent UNION ALL SELECT 'oauth_refreshtoken', count(*) FROM oauth_refreshtoken
 UNION ALL SELECT 'oauth_refreshtokenfamily', count(*) FROM oauth_refreshtokenfamily UNION ALL SELECT 'oauth_resource', count(*) FROM oauth_resource
 UNION ALL SELECT 'oauth_scope', count(*) FROM oauth_scope UNION ALL SELECT 'oauth_signingkey', count(*) FROM oauth_signingkey;
-SELECT kid, sha2(private_key_encrypted, 256), active FROM oauth_signingkey ORDER BY id;   -- 2절 지문과 같아야 한다
+SELECT kid, public_key, active FROM oauth_signingkey ORDER BY id;   -- 2절 지문과 같아야 한다
 SELECT count(*) FROM oauth_signingkey WHERE active_marker = 1;                            -- 1
 ```
 

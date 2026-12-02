@@ -43,7 +43,7 @@ class SigningKey(models.Model):
     public_key = models.CharField(max_length=64)
     # The raw 32-byte private key, base64 and sealed with sandcorp-kit's `EncryptedField` (#171,
     # #186). A `SealedField`: loading a row does not open it (`services.crypto.open_sealed`).
-    private_key_sealed = SealedField(null=True, blank=True, editable=False)  # type: ignore[misc]  # kit field is typed non-null
+    private_key_sealed = SealedField(editable=False)
     created_at = models.DateTimeField()
     active = models.BooleanField(default=False)
     retired_at = models.DateTimeField(null=True, blank=True)

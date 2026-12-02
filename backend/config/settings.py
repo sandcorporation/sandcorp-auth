@@ -125,12 +125,10 @@ KAKAO_CLIENT_ID = env("KAKAO_CLIENT_ID")  # Kakao "REST API key"
 KAKAO_CLIENT_SECRET = env("KAKAO_CLIENT_SECRET")
 GITHUB_CLIENT_ID = env("GITHUB_CLIENT_ID")  # GitHub OAuth App
 GITHUB_CLIENT_SECRET = env("GITHUB_CLIENT_SECRET")
-# Fernet key that encrypts signing private keys at rest (see /.env.example for how to make one).
-SIGNING_KEY_ENCRYPTION_KEY = env("SIGNING_KEY_ENCRYPTION_KEY") or (
-    "ZGV2LWluc2VjdXJlLXNpZ25pbmcta2V5LTMyYnl0ZXM=" if DEBUG else ""
-)
-if not SIGNING_KEY_ENCRYPTION_KEY:
-    raise RuntimeError("SIGNING_KEY_ENCRYPTION_KEY is required when DJANGO_DEBUG is not 1")
+# The old Fernet key (#186). Nothing at runtime needs it: stored secrets are sealed with the kit's
+# key bundle below. Only the data migrations that sealed them (`accounts.0009`, `oauth.0017`) read
+# it, and only on a database that still has rows with no sealed value.
+SIGNING_KEY_ENCRYPTION_KEY = env("SIGNING_KEY_ENCRYPTION_KEY")
 # sandcorp-kit's key bundle for `EncryptedField` (#171): `KIT_ENCRYPTION_KEYS` (`kid:key`, the first
 # key writes) and `KIT_BLIND_INDEX_KEY` (`id:key`; the kit wants it even though no blind index is
 # used). The kit reads both from the environment itself; this only refuses to start without them.

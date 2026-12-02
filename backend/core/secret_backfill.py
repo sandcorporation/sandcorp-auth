@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from cryptography.fernet import Fernet
+from django.apps.registry import Apps
 from django.conf import settings
 from django.db.models import Model
 from sandcorp_kit.core import crypto as kit_crypto
@@ -106,4 +107,19 @@ def migrate(columns: Iterable[Column]) -> None:
         raise BackfillFailed(
             f"{failed} stored secret(s) could not be read with SIGNING_KEY_ENCRYPTION_KEY; "
             "nothing was changed for them (see the counts above)"
+        )
+
+
+def require_sealed(apps: Apps, app_label: str, model: str, sealed: str) -> None:
+    """For the migrations that drop the Fernet columns (#186): a row whose sealed column is empty
+    has its only copy of the secret in the Fernet column, so they stop before changing anything,
+    with the table and a count — never a value."""
+    rows = apps.get_model(app_label, model)._default_manager.filter(**{f"{sealed}__isnull": True})
+    count = rows.count()
+    if count:
+        raise RuntimeError(
+            f"{app_label}.{model}: {count} row(s) have no sealed value ({sealed} is empty) — "
+            "their secret is only in the Fernet column. Seal them first: set "
+            "SIGNING_KEY_ENCRYPTION_KEY and KIT_ENCRYPTION_KEYS, `migrate <app> 0016` (accounts: "
+            "0008) to undo the migrations after the sealing one, then `migrate` again."
         )
