@@ -9,10 +9,11 @@ from collections.abc import Mapping
 from urllib.parse import parse_qs
 
 import pytest
+from sandcorp_kit.core.outbound import Limits
 from sandcorp_kit.core.outbound.testing import FakeNetwork
 
 from adapters.http import FetchError
-from adapters.social_http import KitProviderHttp, ProviderTarget, provider_targets
+from adapters.social_http import PROVIDER_LIMITS, KitProviderHttp, ProviderTarget, provider_targets
 from services import social_providers as providers
 
 DNS = {
@@ -186,3 +187,21 @@ def test_table_covers_exactly_the_urls_the_providers_call() -> None:
         ("GET", providers.GOOGLE_JWKS_URL): "public",
     }
     assert all(isinstance(t, ProviderTarget) for t in provider_targets())
+
+
+def test_provider_calls_are_bounded_well_under_the_gunicorn_timeout() -> None:
+    # gunicorn runs two sync workers with `--timeout 30`: a provider that never answers must
+    # give up long before that, or the whole service stalls (the old limit was 10 s).
+    net, http = make()
+    net.reply(providers.GOOGLE_TOKEN_URL, json={})
+    net.reply(providers.KAKAO_USER_URL, json={})
+    net.reply(providers.GOOGLE_JWKS_URL, json={"keys": []})
+
+    http.post_form(providers.GOOGLE_TOKEN_URL, {"client_secret": SECRET})
+    http.get(providers.KAKAO_USER_URL, headers={"Authorization": "Bearer t"})
+    http.get(providers.GOOGLE_JWKS_URL, headers={})
+
+    assert len(net.calls) == 3
+    for call in net.calls:  # the fake clock starts at 0, so the deadline is the total limit
+        assert (call.connect_timeout, call.deadline, call.max_bytes) == (3.0, 10.0, 1024 * 1024)
+    assert Limits(connect=3.0, total=10.0, max_bytes=1024 * 1024, redirects=0) == PROVIDER_LIMITS

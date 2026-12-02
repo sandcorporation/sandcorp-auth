@@ -83,7 +83,8 @@ KNOWN_MISMATCH: dict[str, dict[str, Mismatch]] = {
     },
     "resource": {
         "typ_missing": Mismatch(
-            "the token contract's header is typ=JWT (§2); the vector wants at+jwt",
+            "the contract has no rule on `typ` (T1-T5); a token with no typ at all is accepted, "
+            "the vector rejects it",
             "키트 이슈",
             176,
         ),

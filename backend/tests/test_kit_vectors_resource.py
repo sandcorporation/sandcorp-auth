@@ -82,11 +82,14 @@ def mint(case: Case) -> str:
     key = active_signing_key()
     header: dict[str, object] = {"kid": key.kid}
     typ = case.get("typ", "at+jwt")
-    if typ is not None:
-        header["typ"] = typ
+    # PyJWT writes `typ: JWT` itself unless it is told `None`: a vector without `typ` must
+    # really have none.
+    header["typ"] = typ
     sign = case.get("sign")
     if sign is None:
-        return jwt.encode(claims, key.private_key, algorithm="EdDSA", headers=header)
+        token = jwt.encode(claims, key.private_key, algorithm="EdDSA", headers=header)
+        assert jwt.get_unverified_header(token).get("typ") == typ  # None: no typ at all
+        return token
     if sign == "hs256":
         return jwt.encode(claims, "x" * 32, algorithm="HS256", headers=header)
     if sign == "none":

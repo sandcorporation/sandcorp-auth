@@ -36,6 +36,9 @@ from sandcorp_kit.core.outbound import (
 from adapters.http import FetchedDocument, FetchError
 
 USER_AGENT: Final = "sandcorp-auth"
+# Not the kit's `Limits.API` (30 s total): gunicorn runs two sync workers with `--timeout 30`, so
+# a provider that never answers would kill a worker and stall the service. 10 s, as before.
+PROVIDER_LIMITS: Final = Limits(connect=3.0, total=10.0, max_bytes=1024 * 1024, redirects=0)
 BEARER_PREFIX: Final = "Bearer "
 
 Kind = Literal["token", "bearer", "public"]
@@ -127,7 +130,7 @@ class KitProviderHttp:
         transmitter = configured(
             target.name,
             origins=[origin],
-            limits=Limits.API,
+            limits=PROVIDER_LIMITS,
             credentials=credentials,
             network=self.network,
         )
@@ -157,13 +160,13 @@ class KitProviderHttp:
         if target.kind == "public":
             if token is not None:  # the kit's public transmitter refuses it; say why up front
                 raise FetchError(f"{target.name} takes no credentials")
-            transmitter = public(Limits.API, network=self.network)
+            transmitter = public(PROVIDER_LIMITS, network=self.network)
             return self._convert(lambda: transmitter.fetch(url, headers=extra))
         origin, path = _origin(url)
         transmitter = configured(
             target.name,
             origins=[origin],
-            limits=Limits.API,
+            limits=PROVIDER_LIMITS,
             bearer_to=[Target(origin, "GET", path)],
             network=self.network,
         )
