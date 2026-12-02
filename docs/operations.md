@@ -183,7 +183,7 @@ admin → 감사 사건(`/<admin>/audit/auditevent/`). 읽기 전용(추가·수
 | `token.refreshed` | 리프레시로 토큰 재발급 |
 | `token.refresh_grace` | 방금 회전된 리프레시 토큰이 유예 안에 같은 클라이언트에서 다시 옴(동시 갱신) → 같은 새 토큰을 다시 줌 |
 | `token.revoked` | `/revoke` 또는 admin 패밀리 폐기 |
-| `token.reuse_detected` | 이미 쓴 리프레시 토큰이 다시 옴 → 패밀리 전체 폐기 |
+| `token.reuse_detected` | 이미 쓴 리프레시 토큰이 다시 옴(유예 밖, 또는 다른 클라이언트가 냄 — 유예 안이어도) → 패밀리 전체 폐기 |
 | `token.code_reuse_detected` | 이미 쓴 인가 코드가 다시 옴 |
 
 ### 요청 제한
@@ -318,7 +318,7 @@ docker exec sandcorp-auth-web-1 python manage.py dumpdata --natural-foreign --in
 | 커넥터 등록이 안 된다 | DCR이면 `client.registered`가 있는지(없으면 등록 요청 10회/시간 한도), CIMD면 `client.cimd_rejected`의 detail(이유) |
 | 동의 뒤 사이트로 못 돌아간다 | `consent.granted`·`authorization_code.issued`가 있으면 사이트 쪽(리다이렉트 URI 일치, state) 문제 |
 | 토큰 교환이 실패한다 | `token.issued`가 없다 → web 로그(`docker logs sandcorp-auth-web-1`)의 `/token` 응답 코드, 기밀 클라이언트면 시크릿(401 `invalid_client`), `token.code_reuse_detected` |
-| 갑자기 다시 로그인하라 한다 | `token.reuse_detected`(리프레시 토큰이 유예(30초) 밖에서 두 번 쓰여 패밀리가 폐기됨 — 바로 앞에 `token.refresh_grace`가 많으면 클라이언트가 갱신을 동시에 오래 끌고 있다), `consent.revoked`, `token.revoked` |
+| 갑자기 다시 로그인하라 한다 | `token.reuse_detected`(리프레시 토큰이 유예(30초) 밖에서 두 번 쓰이거나, 이미 쓴 토큰을 **다른 클라이언트**가 내서 패밀리가 폐기됨 — 후자는 유예 안에서도 폐기이고 감사 기록의 `client_id`가 낸 쪽(패밀리 클라이언트가 아닌 쪽)이다. 아직 안 쓴 토큰을 다른 클라이언트가 낸 것은 거절만 하고 폐기·알람이 없다. 바로 앞에 `token.refresh_grace`가 많으면 클라이언트가 갱신을 동시에 오래 끌고 있다), `consent.revoked`, `token.revoked` |
 | 사이트가 토큰을 거부한다 | `signing_keys list`(활성 키), 메타데이터의 `issuer`가 `https://auth.sandcorp.co.kr`인지(`SITE_URL`), 토큰 `aud`가 사이트의 resource URL인지 |
 
 ## 7. 알려진 제약

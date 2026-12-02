@@ -350,12 +350,12 @@ def _deny(status: int, challenge: str) -> HttpResponse:
 
 ### 키트(sandcorp-kit 0.5.0 이상)의 자원 서버 검증으로 받는 사이트
 
-키트 `auth` 앱의 자원 서버 검증은 발급자 설정 `TRUSTED_ISSUERS[…]`에 `typ`·`check_nbf`라는 규칙이 더 있고, 기본값(`typ` = `at+jwt`, `check_nbf` = 켜짐)은 이 서버의 토큰과 맞지 않는다. 이 서버를 발급자로 넣을 때는 이렇게 둔다.
+키트 `auth` 앱의 자원 서버 검증은 발급자 설정 `TRUSTED_ISSUERS[…]`에 `typ`·`check_nbf` 규칙이 더 있고, 기본 `typ`(`at+jwt`)은 이 서버의 토큰과 맞지 않는다. 이 서버를 발급자로 넣을 때는 이렇게 둔다.
 
 - `"typ": ["JWT"]` — 이 서버의 토큰 헤더는 언제나 `typ=JWT`다(2절). 기본값 그대로면 모든 토큰이 `typ`으로 거절된다.
-- `"check_nbf": False` — 이 서버의 토큰에는 `nbf`가 없고 시각 비교는 T10뿐이다.
+- `check_nbf`는 건드리지 않아도 된다 — 이 서버의 토큰에는 `nbf`가 없고(시각 비교는 T10뿐), 키트는 `nbf`가 있을 때만 보므로 켜 둔 채로도 같다.
 
-계약 벡터 대조 시험(`backend/tests/test_kit_vectors_resource.py`)이 실제 발급 토큰에 이 두 값을 걸어 통과를 확인한다.
+`backend/tests/test_kit_issuer_config.py`가 키트 실물(`validate_access_token`)에 이 서버의 JWKS와 실제 발급 토큰을 걸어, 위 설정이면 통과하고 키트 기본 `typ`이면 `typ`으로 거절됨을 확인한다.
 
 ## 10. 일반 사용자를 받는 사이트
 

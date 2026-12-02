@@ -41,6 +41,42 @@ SKIP: dict[str, dict[str, str]] = {
                 "scope_map_leaves_other_scopes",
             )
         },
+        **{
+            name: (
+                "`typ` is the kit resource server's per-issuer policy "
+                "(`TRUSTED_ISSUERS[...][typ]`, "
+                "kit_auth); this app is the issuer and signs `typ=JWT`, its contract has no rule "
+                "on it (T1-T5). Checked against the kit itself in `test_kit_issuer_config.py`"
+            )
+            for name in (
+                "typ_missing",
+                "typ_jwt_like_id_token",
+                "typ_application_at_jwt",
+                "typ_jwt_allowed_by_issuer",
+                "typ_at_jwt_still_allowed_with_list",
+                "typ_allowed_is_case_insensitive",
+                "typ_single_string_form",
+                "typ_single_string_form_refuses_others",
+                "typ_outside_issuer_list",
+                "typ_missing_with_issuer_list",
+            )
+        },
+        **{
+            name: (
+                "`nbf` is the kit resource server's per-issuer policy (`check_nbf`, kit_auth); "
+                "this app is the issuer, its tokens carry no `nbf` and T10 compares no `nbf` "
+                "with the clock. Checked against the kit itself in `test_kit_issuer_config.py`"
+            )
+            for name in (
+                "nbf_in_future",
+                "nbf_within_leeway",
+                "nbf_not_number",
+                "nbf_check_explicit_on",
+                "nbf_in_future_ignored_when_check_off",
+                "nbf_not_number_ignored_when_check_off",
+                "nbf_absent_passes_either_way",
+            )
+        },
     },
     "social": {
         **{
@@ -77,13 +113,4 @@ SKIP: dict[str, dict[str, str]] = {
     },
 }
 
-KNOWN_MISMATCH: dict[str, dict[str, Mismatch]] = {
-    "authorization": {
-        "refresh_reused_within_grace_other_client": Mismatch(
-            "a refresh token from another client is `invalid_grant` here but does not touch the "
-            "family (`test_grace_is_for_the_tokens_own_client`); the vector revokes the family",
-            "키트 이슈",
-            192,
-        ),
-    },
-}
+KNOWN_MISMATCH: dict[str, dict[str, Mismatch]] = {}

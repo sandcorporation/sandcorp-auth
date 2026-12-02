@@ -361,12 +361,16 @@ class SandcorpRefreshTokenGrant(RefreshTokenGrant):  # type: ignore[misc]  # no 
     def authenticate_refresh_token(self, refresh_token: str) -> RefreshToken | None:
         client: Client = self.request.client
         found = find_refresh_token(refresh_token)
-        if found is None or not found.check_client(client):
+        if found is None:
             return None
+        own = found.check_client(client)
+        if not own and found.replaced_by_id is None and found.revoked_at is None:
+            return None  # a live token of another client: refused, the family is left alone
         if found.replaced_by_id is not None or found.revoked_at is not None:
-            if graced_successor(found, refresh_token) is not None:
+            if own and graced_successor(found, refresh_token) is not None:
                 return found  # a concurrent refresh; create_token_response settles it locked
-            # Reuse: someone holds a token that was already spent. Trust nobody in the family.
+            # Reuse: someone holds a token that was already spent — from another client it is
+            # a stronger sign of a leak than a retry (#192). Trust nobody in the family.
             family = found.family
             revoke_family(family, "refresh_reuse")
             audit.record(
