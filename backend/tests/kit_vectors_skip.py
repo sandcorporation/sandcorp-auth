@@ -108,7 +108,6 @@ KNOWN_MISMATCH: dict[str, dict[str, Mismatch]] = {
         "nbf_not_number": Mismatch("nbf is not part of the contract (T6/T7)", "키트 이슈", 177),
     },
     "social": {
-        "google_id_token_wrong_azp": Mismatch("azp is not checked", "앱 이슈", 180),
         "google_id_token_expired": Mismatch(
             "id_token exp leeway is 60 s here, 30 s in the kit", "앱 이슈", 181
         ),

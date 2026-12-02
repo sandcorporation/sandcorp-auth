@@ -431,6 +431,11 @@ def test_a_callback_for_another_provider_is_refused(
         ({"aud": "someone-else.apps.googleusercontent.com"}, "id_token_aud"),
         ({"iss": "https://evil.example"}, "id_token_iss"),
         ({"exp": 1}, "id_token_expired"),
+        ({"azp": "someone-else.apps.googleusercontent.com"}, "id_token_azp"),
+        ({"azp": ""}, "id_token_azp"),
+        ({"azp": 7}, "id_token_azp"),
+        ({"azp": [settings.GOOGLE_CLIENT_ID]}, "id_token_azp"),
+        ({"exp": True}, "id_token_expired"),
     ],
 )
 def test_id_tokens_google_would_not_vouch_for_are_refused(
@@ -485,6 +490,15 @@ def test_a_bearer_token_answer_or_one_without_token_type_is_taken(
     response = login_with(client, fake_providers, provider, next_url)
     assert response.status_code == 302, response.content
     assert ExternalIdentity.objects.filter(provider=provider).exists()
+
+
+@pytest.mark.parametrize("azp", [None, "OUR"])
+def test_an_id_token_with_our_azp_or_none_is_taken(
+    client: Client, fake_providers: FakeProviders, next_url: str, azp: str | None
+) -> None:
+    """OIDC Core 3.1.3.7: `azp` is optional; when it is there it has to be our client id."""
+    overrides = {"azp": settings.GOOGLE_CLIENT_ID if azp else None}
+    assert google_login(client, fake_providers, next_url, **overrides).status_code == 302
 
 
 def test_expiry_is_judged_by_the_service_clock(

@@ -228,6 +228,9 @@ class GoogleProvider:
             raise SocialLoginFailed("id_token_invalid") from error
         if claims.get("iss") not in GOOGLE_ISSUERS:
             raise SocialLoginFailed("id_token_iss")
+        # OIDC Core 3.1.3.7: `azp` is optional, but when the token has one it has to be us.
+        if "azp" in claims and claims["azp"] != self.client_id:
+            raise SocialLoginFailed("id_token_azp")
         exp = claims.get("exp")
         now = get_clock().now().timestamp()
         if not isinstance(exp, int | float) or exp + LEEWAY_SECONDS <= now:
