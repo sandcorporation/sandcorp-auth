@@ -1,10 +1,13 @@
 """Randomness adapter: the one place services ask for random bytes (tokens, codes, salts).
 
-Tests swap in a deterministic source with `set_randomness()`.
+Tests swap in a deterministic source with `set_randomness()`. The system source is the kit's
+(`sandcorp_kit.core.ids.token_bytes`, #165), which is `secrets.token_bytes` unless a kit
+`use_ids(...)` is active.
 """
 
-import secrets
 from typing import Protocol
+
+from sandcorp_kit.core import ids as kit_ids
 
 
 class Randomness(Protocol):
@@ -13,7 +16,7 @@ class Randomness(Protocol):
 
 class SystemRandomness:
     def token_bytes(self, n: int) -> bytes:
-        return secrets.token_bytes(n)
+        return kit_ids.token_bytes(n)
 
 
 _randomness: Randomness = SystemRandomness()
