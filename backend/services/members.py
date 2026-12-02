@@ -9,7 +9,6 @@ marked `Scope.members_allowed` (#47; `member_scopes`), never a resource's `admin
 Only a client marked `allows_members` may get a code or a token for a member.
 """
 
-import re
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -25,6 +24,9 @@ from adapters.randomness import get_randomness
 from oauth.models import NEVER_MEMBER_SCOPES, Client, Resource, Scope
 from services import audit
 from services.locks import lock_account
+from services.member_sub import MEMBER_SUB_PATTERN as MEMBER_SUB_PATTERN
+from services.member_sub import MEMBER_SUB_PREFIX as MEMBER_SUB_PREFIX
+from services.member_sub import is_member_sub as is_member_sub
 from services.oidc import LOGIN_INFO_SCOPES
 from services.terms import needs_terms
 
@@ -32,15 +34,12 @@ type AccountKind = Literal["owner", "member"]
 
 ACCOUNT_KIND_CLAIM: Final = "acct"
 MEMBER: Final = "member"
-MEMBER_SUB_PREFIX: Final = "m_"
-MEMBER_SUB_PATTERN: Final = r"m_[0-7][0-9A-HJKMNP-TV-Z]{25}"
 # Resource scopes every member may hold (besides the login info scopes); a resource may allow
 # more of its own scopes with `Scope.members_allowed` (#47, `member_scopes`).
 MEMBER_RESOURCE_SCOPES: Final = frozenset({"login"})
 MEMBER_SCOPES: Final = MEMBER_RESOURCE_SCOPES | LOGIN_INFO_SCOPES
 
 _CROCKFORD: Final = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-_MEMBER_SUB = re.compile(MEMBER_SUB_PATTERN)
 
 
 class IdentityTaken(Exception):
@@ -92,10 +91,6 @@ def new_ulid() -> str:
         chars.append(_CROCKFORD[value & 31])
         value >>= 5
     return "".join(reversed(chars))
-
-
-def is_member_sub(username: str) -> bool:
-    return _MEMBER_SUB.fullmatch(username) is not None
 
 
 def create_member(profile: ExternalProfile) -> User:
