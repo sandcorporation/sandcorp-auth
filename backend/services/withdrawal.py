@@ -15,15 +15,17 @@ email, name, remaining identities, terms agreements and consents; the User and M
 as the tombstone of the `sub` (never reused), with `withdrawn_at` and `purged_at`. The same run
 deletes audit events older than AUDIT_RETENTION, finished webhook deliveries (the old table and
 the kit's Outbox rows of `auth.webhook`) older than PURGE_AFTER and idle request-limit counters
-(they hold IPs).
+(they hold IPs). What is erased and after how long is the table `POLICIES` (see
+`services.retention`).
 """
 
-from dataclasses import dataclass, field
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Final
 
 from django.contrib.auth.models import User
 from django.db import transaction
+from django.db.models import QuerySet
 from sandcorp_kit.core.models import Outbox
 
 from accounts.models import ExternalIdentity, Member, TermsAgreement
@@ -31,10 +33,11 @@ from adapters.clock import get_clock
 from audit.models import AuditEvent
 from oauth.models import Client, Consent, RefreshTokenFamily, WebhookDelivery
 from oauth.tokens import revoke_family
-from services import audit, throttle
+from services import audit, retention, throttle
 from services.audit import JSON
 from services.consents import revoke_consent
 from services.locks import lock_account
+from services.retention import Outcome, Policy
 from services.webhooks import OUTBOX_TOPIC, enqueue_user_deleted
 
 CONFIRM_PHRASE: Final = "탈퇴합니다"
@@ -84,46 +87,95 @@ def withdraw_member(user: User) -> bool:
     return True
 
 
+def _due_members(cutoff: datetime) -> QuerySet[Member]:
+    return Member.objects.filter(
+        status=Member.Status.WITHDRAWN, withdrawn_at__lte=cutoff, purged_at__isnull=True
+    ).select_related("user")
+
+
+def _erase_members(rows: QuerySet[Member]) -> int:
+    for member in rows:
+        _purge_member(member)
+    return len(rows)
+
+
+def _finished_deliveries(cutoff: datetime) -> QuerySet[WebhookDelivery]:
+    # The old table: only rows that ended (delivered or given up). It is no longer written
+    # (the kit's Outbox took over, #169); this clears what is left (dropping it is E6).
+    return WebhookDelivery.objects.filter(created_at__lte=cutoff).exclude(
+        delivered_at__isnull=True, gave_up_at__isnull=True
+    )
+
+
+def _finished_outbox(cutoff: datetime) -> QuerySet[Outbox]:
+    # The kit's Outbox rows that ended (done, dead, unknown: `finished_at` is set); the ones still
+    # waiting or sending stay.
+    return Outbox.objects.filter(
+        topic=OUTBOX_TOPIC, finished_at__isnull=False, finished_at__lte=cutoff
+    )
+
+
+# The daily purge, in this order. Audit events: `<` the cutoff (a day old to the second is kept).
+POLICIES: Final = (
+    Policy(
+        "members",
+        "탈퇴 계정",
+        PURGE_AFTER,
+        _due_members,
+        _erase_members,
+        subject=lambda member: member.user.get_username(),
+        unit="개",
+    ),
+    Policy(
+        "audit_events",
+        "감사 기록(1년 지남)",
+        AUDIT_RETENTION,
+        lambda cutoff: AuditEvent.objects.filter(at__lt=cutoff),
+    ),
+    Policy("webhook_deliveries", "끝난 웹훅 전송(30일 지남)", PURGE_AFTER, _finished_deliveries),
+    Policy("webhook_outbox", "끝난 웹훅 Outbox 행(30일 지남)", PURGE_AFTER, _finished_outbox),
+    Policy(
+        "throttle_counters",
+        "쉬는 요청 제한 카운터",
+        throttle.STALE_AFTER,
+        throttle.stale,
+        counted_on_dry_run=False,
+    ),
+)
+
+
 @dataclass
 class PurgeReport:
-    members: list[str] = field(default_factory=list)
-    audit_events: int = 0
-    webhook_deliveries: int = 0
-    webhook_outbox: int = 0
-    throttle_counters: int = 0
+    outcomes: list[Outcome]
+
+    def count(self, name: str) -> int:
+        return next(o.count for o in self.outcomes if o.policy.name == name)
+
+    @property
+    def members(self) -> list[str]:
+        return list(next(o.subjects for o in self.outcomes if o.policy.name == "members"))
+
+    @property
+    def audit_events(self) -> int:
+        return self.count("audit_events")
+
+    @property
+    def webhook_deliveries(self) -> int:
+        return self.count("webhook_deliveries")
+
+    @property
+    def webhook_outbox(self) -> int:
+        return self.count("webhook_outbox")
+
+    @property
+    def throttle_counters(self) -> int:
+        return self.count("throttle_counters")
 
 
 def purge_withdrawn(*, dry_run: bool = False) -> PurgeReport:
-    """Erase what PURGE_AFTER has run out for (see the module docstring). With `dry_run`,
-    count only."""
-    now = get_clock().now()
-    due = Member.objects.filter(
-        status=Member.Status.WITHDRAWN,
-        withdrawn_at__lte=now - PURGE_AFTER,
-        purged_at__isnull=True,
-    ).select_related("user")
-    old_events = AuditEvent.objects.filter(at__lt=now - AUDIT_RETENTION)
-    finished = WebhookDelivery.objects.filter(created_at__lte=now - PURGE_AFTER).exclude(
-        delivered_at__isnull=True, gave_up_at__isnull=True
-    )
-    # The kit's Outbox rows that ended (done, dead, unknown: `finished_at` is set); the ones still
-    # waiting or sending stay. Until the kit's retention policy takes this over (A9).
-    finished_outbox = Outbox.objects.filter(
-        topic=OUTBOX_TOPIC, finished_at__isnull=False, finished_at__lte=now - PURGE_AFTER
-    )
-    report = PurgeReport(members=[member.user.get_username() for member in due])
-    if dry_run:
-        report.audit_events = old_events.count()
-        report.webhook_deliveries = finished.count()
-        report.webhook_outbox = finished_outbox.count()
-        return report
-    for member in due:
-        _purge_member(member)
-    report.audit_events, _ = old_events.delete()
-    report.webhook_deliveries, _ = finished.delete()
-    report.webhook_outbox, _ = finished_outbox.delete()
-    report.throttle_counters = throttle.purge_stale()
-    return report
+    """Erase what the retention policies have run out for (`POLICIES`). With `dry_run`, count
+    only."""
+    return PurgeReport(retention.run(POLICIES, get_clock().now(), dry_run=dry_run))
 
 
 def _purge_member(member: Member) -> None:

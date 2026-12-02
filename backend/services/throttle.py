@@ -27,6 +27,7 @@ from typing import TypedDict
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import QuerySet
 
 from adapters.clock import get_clock
 from core.models import ThrottleCounter
@@ -147,12 +148,14 @@ def reset(name: str, key: str) -> None:
 STALE_AFTER = timedelta(days=1)
 
 
+def stale(cutoff: datetime) -> QuerySet[ThrottleCounter]:
+    """Counters idle since before `cutoff` (no window or block still running at it)."""
+    return ThrottleCounter.objects.filter(window_started_at__lt=cutoff).exclude(
+        blocked_until__gte=cutoff
+    )
+
+
 def purge_stale() -> int:
     """Delete counters idle for STALE_AFTER (no window or block still running). Returns how many."""
-    cutoff = get_clock().now() - STALE_AFTER
-    deleted, _ = (
-        ThrottleCounter.objects.filter(window_started_at__lt=cutoff)
-        .exclude(blocked_until__gte=cutoff)
-        .delete()
-    )
+    deleted, _ = stale(get_clock().now() - STALE_AFTER).delete()
     return deleted

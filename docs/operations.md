@@ -427,6 +427,7 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
   3. **새 이미지로 일회용 컨테이너**를 띄워 `docker run --rm --env-file <.env> <새 이미지> python manage.py webhooks rollback-export`(먼저 `--dry-run`). Outbox의 대기·전송 중·`unknown` 행과, 이전 이미지가 처리기가 없어 `dead`로 끝낸 행(`처리기 없음`)을 한 트랜잭션에서 옛 표로 옮기고(`event_id`가 이미 있으면 건너뜀, `done`은 안 옮김) 옮긴 행은 Outbox에서 지워 두 번 보내지 않게 한다. 보내려다 실제로 실패해 `dead`가 된 행은 `--include-dead`를 줄 때만 옮긴다. 일회용 컨테이너는 DB 접속용 `.env`만 필요하고 포트를 열지 않는다.
   4. cron 줄 복구 — 이전 코드의 `webhooks deliver`가 옛 표를 보낸다.
 - `members purge`는 키트 주기 작업 `auth.members_purge`(매일 04:10 KST, `core/jobs.py`)로도 등록돼 있다(#167). 그 작업은 키트 워커(`kit_worker`)가 돌리므로 **워커 컨테이너가 뜨기 전에는 안 돌고 위 호스트 cron이 그대로 정리한다**. 둘이 같이 돌아도 같은 함수라 나중 쪽은 지울 것이 없다. 등록·이력 보기: `python manage.py kit_jobs list|history`, 지금 한 회차: `kit_jobs run auth.members_purge`. 요 줄의 호스트 cron은 워커가 뜨고 확인된 뒤 지운다.
+- 지우는 대상·기간은 코드의 정책 표(`services/withdrawal.py` `POLICIES`)가 정한다. `members purge`의 출력 줄과 주기 작업 결과(`members=… audit_events=…`)가 그 표의 정책마다 한 줄·한 항목이다 — 기간을 바꾸려면 표의 기간(과 위 보유 표·ADR 0004)을 함께 고친다.
 - `members purge`는 몇 번 돌려도 같다. 먼저 `--dry-run`으로 대상(`sub` 목록·건수)을 볼 수 있다. cron을 며칠 놓쳐도 다음 실행이 밀린 것을 지운다 — 다만 약관이 「30일 뒤 삭제」라 하루 넘게 놓치지 않게 로그를 본다.
 
 ### 워커 전환 뒤 cron 줄 지우기(#170, 운영 담당)
