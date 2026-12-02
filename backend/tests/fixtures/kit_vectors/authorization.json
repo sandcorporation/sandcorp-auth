@@ -8,8 +8,9 @@
     "token": "fixtures.token 덮어쓰기. code 는 authorize 가 준 값",
     "repeat_token": "같은 token 요청을 두 번 — 기대값은 두 번째",
     "refresh": "grant_type=refresh_token 요청 덮어쓰기(client_id·resource·refresh_token 은 fixtures 와 앞 응답)",
-    "reuse_refresh": "한 번 회전한 뒤 옛 리프레시 토큰을 다시 낸다",
-    "expect": "stage 는 기대값을 보는 단계. authorize 의 redirect=true 는 redirect_uri 로 302 하고 오류는 질의 `error`, false 는 본문 JSON 의 `error`"
+    "reuse_refresh": "한 번 회전한 뒤 옛 리프레시 토큰을 다시 낸다. 시계는 고정(2026-03-01T09:00:00Z)이고 `reuse_after` 초(기본 0)를 흘린 뒤에 낸다",
+    "expect": "stage 는 기대값을 보는 단계. authorize 의 redirect=true 는 redirect_uri 로 302 하고 오류는 질의 `error`, false 는 본문 JSON 의 `error`. `same_successor`=true 면 재전송 응답의 `refresh_token` 이 첫 회전의 것과 같다. `successor_after` 는 첫 회전이 준 리프레시 토큰을 그 뒤에 내 보았을 때의 결과 — `ok`(200) 또는 오류 코드(400)",
+    "settings": "사례의 `settings` 를 인가 서버 설정(`AUTH`)에 덮어쓴다. 없으면 기본값"
   },
   "fixtures": {
     "resources": [
@@ -186,6 +187,18 @@
       },
       "expect": {
         "stage": "token",
+        "status": 200,
+        "error": null,
+        "redirect": false
+      }
+    },
+    {
+      "name": "token_unregistered_resource",
+      "token": {
+        "resource": "https://other.test/api"
+      },
+      "expect": {
+        "stage": "token",
         "status": 400,
         "error": "invalid_target",
         "redirect": false
@@ -267,7 +280,113 @@
         "stage": "refresh",
         "status": 400,
         "error": "invalid_grant",
-        "redirect": false
+        "redirect": false,
+        "successor_after": "invalid_grant"
+      }
+    },
+    {
+      "name": "refresh_reused_within_grace",
+      "settings": {
+        "REFRESH_REUSE_GRACE": 30
+      },
+      "refresh": {},
+      "reuse_refresh": true,
+      "reuse_after": 10,
+      "expect": {
+        "stage": "refresh",
+        "status": 200,
+        "error": null,
+        "redirect": false,
+        "same_successor": true,
+        "successor_after": "ok"
+      }
+    },
+    {
+      "name": "refresh_reused_at_grace_boundary",
+      "settings": {
+        "REFRESH_REUSE_GRACE": 30
+      },
+      "refresh": {},
+      "reuse_refresh": true,
+      "reuse_after": 30,
+      "expect": {
+        "stage": "refresh",
+        "status": 200,
+        "error": null,
+        "redirect": false,
+        "same_successor": true,
+        "successor_after": "ok"
+      }
+    },
+    {
+      "name": "refresh_reused_after_grace",
+      "settings": {
+        "REFRESH_REUSE_GRACE": 30
+      },
+      "refresh": {},
+      "reuse_refresh": true,
+      "reuse_after": 31,
+      "expect": {
+        "stage": "refresh",
+        "status": 400,
+        "error": "invalid_grant",
+        "redirect": false,
+        "successor_after": "invalid_grant"
+      }
+    },
+    {
+      "name": "refresh_reused_within_grace_without_resource",
+      "settings": {
+        "REFRESH_REUSE_GRACE": 30
+      },
+      "refresh": {
+        "resource": null
+      },
+      "reuse_refresh": true,
+      "reuse_after": 10,
+      "expect": {
+        "stage": "refresh",
+        "status": 200,
+        "error": null,
+        "redirect": false,
+        "same_successor": true,
+        "successor_after": "ok"
+      }
+    },
+    {
+      "name": "refresh_reused_within_grace_other_resource",
+      "settings": {
+        "REFRESH_REUSE_GRACE": 30
+      },
+      "refresh": {
+        "resource": "https://api.academy.test/mcp"
+      },
+      "reuse_refresh": true,
+      "reuse_after": 10,
+      "expect": {
+        "stage": "refresh",
+        "status": 400,
+        "error": "invalid_target",
+        "redirect": false,
+        "successor_after": "ok"
+      }
+    },
+    {
+      "name": "refresh_reused_within_grace_other_client",
+      "settings": {
+        "REFRESH_REUSE_GRACE": 30
+      },
+      "refresh": {
+        "client_id": "other-app"
+      },
+      "reuse_refresh": true,
+      "reuse_after": 10,
+      "expect": {
+        "stage": "refresh",
+        "status": 400,
+        "error": "invalid_grant",
+        "redirect": false,
+        "successor_after": "invalid_grant"
       }
     },
     {
@@ -286,6 +405,18 @@
       "name": "refresh_without_resource",
       "refresh": {
         "resource": null
+      },
+      "expect": {
+        "stage": "refresh",
+        "status": 200,
+        "error": null,
+        "redirect": false
+      }
+    },
+    {
+      "name": "refresh_unregistered_resource",
+      "refresh": {
+        "resource": "https://other.test/api"
       },
       "expect": {
         "stage": "refresh",
