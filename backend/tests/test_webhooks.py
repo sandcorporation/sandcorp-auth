@@ -553,6 +553,27 @@ def test_rollback_export_moves_open_rows_only() -> None:
     assert Outbox.objects.filter(pk=rows["e"].pk).exists()  # done is never exported
 
 
+def test_rollback_export_takes_rows_the_old_image_ended_for_lack_of_a_handler() -> None:
+    """Rolling back to an image from before the handler: its worker ends every `auth.webhook`
+    row as dead with "처리기 없음". Those were never sent, so they come back like open rows; a
+    row that really failed to send stays dead unless `--include-dead` asks for it."""
+    client, _ = hooked()
+    never_sent = queue_deleted(client, "m_never")
+    failed = queue_deleted(client, "m_failed")
+    Outbox.objects.filter(pk=never_sent.pk).update(
+        status=Outbox.Status.DEAD, last_error=f"처리기 없음: {TOPIC}", attempts=1
+    )
+    Outbox.objects.filter(pk=failed.pk).update(
+        status=Outbox.Status.DEAD, last_error="status 500", attempts=8
+    )
+
+    assert rollback_export(include_dead=False, dry_run=True) == 1
+    assert rollback_export(include_dead=False, dry_run=False) == 1
+
+    assert WebhookDelivery.objects.get().event_id == never_sent.idempotency_key
+    assert list(Outbox.objects.filter(topic=TOPIC)) == [Outbox.objects.get(pk=failed.pk)]
+
+
 def test_rollback_export_dry_run_changes_nothing() -> None:
     client, _ = hooked()
     make_rows(client)

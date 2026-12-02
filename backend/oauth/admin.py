@@ -32,7 +32,7 @@ from services.consents import revoke_consent
 from services.members import record_members_changed, record_scope_members_changed
 from services.public_clients import public_redirect_uris
 from services.redirect_uris import valid_redirect_uri
-from services.webhooks import InvalidWebhookUrl, set_webhook
+from services.webhooks import InvalidWebhookUrl, set_webhook, validate_webhook_url
 
 if TYPE_CHECKING:
     _ResourceAdmin = admin.ModelAdmin[Resource]
@@ -137,9 +137,14 @@ class ClientChangeForm(_ClientForm):
 
     def clean_webhook_url(self) -> str:
         url = str(self.cleaned_data.get("webhook_url") or "").strip()
-        if url and not url.startswith("https://"):
-            raise forms.ValidationError("웹훅 URL은 https 주소여야 합니다")
-        return url
+        if "webhook_url" not in self.changed_data:
+            return url  # a URL stored before the rule does not block other edits
+        try:
+            return validate_webhook_url(url)
+        except InvalidWebhookUrl:
+            raise forms.ValidationError(
+                "웹훅 URL은 https 주소여야 합니다(포트는 443, 사용자 정보 없이, 500자 이내)"
+            ) from None
 
     def clean_redirect_uris(self) -> list[str]:
         uris: object = self.cleaned_data["redirect_uris"]

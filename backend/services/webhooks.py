@@ -67,6 +67,28 @@ class InvalidWebhookUrl(Exception):
     pass
 
 
+def validate_webhook_url(url: str) -> str:
+    """The URL a client may be given as its webhook, stripped; "" (no webhook) is fine. Raises
+    InvalidWebhookUrl: not https, over 500 characters, a port other than 443 or anything else the
+    kit's outbound gate would refuse at send time (user info in the URL, ...). One rule for
+    `set_webhook` (command, admin save) and the admin form."""
+    url = url.strip()
+    if not url:
+        return ""
+    try:
+        URLValidator(schemes=["https"])(url)
+    except ValidationError as error:
+        raise InvalidWebhookUrl(url) from error
+    if len(url) > 500:
+        raise InvalidWebhookUrl(url)
+    try:  # the same rule the gate applies at send time, caught here first
+        if parse(url).port != 443:
+            raise InvalidWebhookUrl(url)
+    except OutboundRefused as error:
+        raise InvalidWebhookUrl(url) from error
+    return url
+
+
 def set_webhook(
     client: Client, *, url: str | None, rotate_secret: bool, actor: str, ip: str = ""
 ) -> str | None:
@@ -76,19 +98,7 @@ def set_webhook(
     other than 443, or anything else the kit's outbound gate would refuse)."""
     fields: list[str] = []
     if url is not None:
-        url = url.strip()
-        if url:
-            try:
-                URLValidator(schemes=["https"])(url)
-            except ValidationError as error:
-                raise InvalidWebhookUrl(url) from error
-            if len(url) > 500:
-                raise InvalidWebhookUrl(url)
-            try:  # the same rule the gate applies at send time, caught here first
-                if parse(url).port != 443:
-                    raise InvalidWebhookUrl(url)
-            except OutboundRefused as error:
-                raise InvalidWebhookUrl(url) from error
+        url = validate_webhook_url(url)
         client.webhook_url = url
         fields.append("webhook_url")
         if not url:

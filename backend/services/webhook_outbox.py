@@ -18,6 +18,7 @@ import logging
 from typing import Final
 
 from django.db import transaction
+from django.db.models import Q
 from sandcorp_kit.core.errors import Rejected, Transient
 from sandcorp_kit.core.models import Outbox
 from sandcorp_kit.core.outbox import Seen
@@ -31,6 +32,9 @@ logger = logging.getLogger(__name__)
 
 # Rows `webhooks rollback-export` moves back to the old table: still to be sent (or unsure).
 _OPEN: Final = (Outbox.Status.PENDING, Outbox.Status.SENDING, Outbox.Status.UNKNOWN)
+# What the kit's worker writes when a row's topic has no handler (an image from before this
+# handler, after a rollback): the row was never sent, so it is as open as a pending one.
+_NO_HANDLER: Final = "처리기 없음"
 
 
 class AuthWebhookHandler:
@@ -76,14 +80,19 @@ class AuthWebhookHandler:
 def rollback_export(*, include_dead: bool, dry_run: bool) -> int:
     """Move the open Outbox rows back into the old `WebhookDelivery` table (for rolling the code
     back to the old sender) and delete the moved rows, so the two stores never send twice.
-    `done` rows are not moved. A row whose `event_id` is already in the old table is left alone.
+    Open means pending, sending, unknown, and dead only because the worker of the old image had
+    no handler for the topic (never sent). A row that really failed to send moves only with
+    `include_dead`. `done` rows are not moved. A row whose `event_id` is already in the old
+    table is left alone.
     Returns how many rows were (or, with `dry_run`, would be) moved. One transaction."""
-    statuses = [*_OPEN, *([Outbox.Status.DEAD] if include_dead else [])]
+    wanted = Q(status__in=_OPEN) | Q(status=Outbox.Status.DEAD, last_error__startswith=_NO_HANDLER)
+    if include_dead:
+        wanted |= Q(status=Outbox.Status.DEAD)
     moved = 0
     with transaction.atomic():
         rows = (
             Outbox.objects.select_for_update()
-            .filter(topic=OUTBOX_TOPIC, status__in=statuses)
+            .filter(wanted, topic=OUTBOX_TOPIC)
             .order_by("created_at", "id")
         )
         for row in rows:
