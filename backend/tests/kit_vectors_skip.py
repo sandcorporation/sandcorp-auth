@@ -41,6 +41,42 @@ SKIP: dict[str, dict[str, str]] = {
                 "scope_map_leaves_other_scopes",
             )
         },
+        **{
+            name: (
+                "`typ` is the kit resource server's per-issuer policy "
+                "(`TRUSTED_ISSUERS[...][typ]`, "
+                "kit_auth); this app is the issuer and signs `typ=JWT`, its contract has no rule "
+                "on it (T1-T5). Checked against the kit itself in `test_kit_issuer_config.py`"
+            )
+            for name in (
+                "typ_missing",
+                "typ_jwt_like_id_token",
+                "typ_application_at_jwt",
+                "typ_jwt_allowed_by_issuer",
+                "typ_at_jwt_still_allowed_with_list",
+                "typ_allowed_is_case_insensitive",
+                "typ_single_string_form",
+                "typ_single_string_form_refuses_others",
+                "typ_outside_issuer_list",
+                "typ_missing_with_issuer_list",
+            )
+        },
+        **{
+            name: (
+                "`nbf` is the kit resource server's per-issuer policy (`check_nbf`, kit_auth); "
+                "this app is the issuer, its tokens carry no `nbf` and T10 compares no `nbf` "
+                "with the clock. Checked against the kit itself in `test_kit_issuer_config.py`"
+            )
+            for name in (
+                "nbf_in_future",
+                "nbf_within_leeway",
+                "nbf_not_number",
+                "nbf_check_explicit_on",
+                "nbf_in_future_ignored_when_check_off",
+                "nbf_not_number_ignored_when_check_off",
+                "nbf_absent_passes_either_way",
+            )
+        },
     },
     "social": {
         **{
@@ -77,34 +113,4 @@ SKIP: dict[str, dict[str, str]] = {
     },
 }
 
-KNOWN_MISMATCH: dict[str, dict[str, Mismatch]] = {
-    "authorization": {
-        "token_without_resource": Mismatch(
-            "`resource` is optional at /token (RFC 8707); the vector requires it", "키트 이슈", 174
-        ),
-        "refresh_without_resource": Mismatch(
-            "`resource` is optional at /token (RFC 8707); the vector requires it", "키트 이슈", 174
-        ),
-        "refresh_reused": Mismatch(
-            "a refresh token reused within the 30 s concurrent-refresh grace gets its successor "
-            "again; the vector reuses at once",
-            "키트 이슈",
-            175,
-        ),
-    },
-    "resource": {
-        "typ_missing": Mismatch(
-            "the contract has no rule on `typ` (T1-T5); a token with no typ at all is accepted, "
-            "the vector rejects it",
-            "키트 이슈",
-            176,
-        ),
-        "typ_jwt_like_id_token": Mismatch(
-            "the token contract's header is typ=JWT (§2); the vector wants at+jwt",
-            "키트 이슈",
-            176,
-        ),
-        "nbf_in_future": Mismatch("T10: nbf is not compared with the clock", "키트 이슈", 177),
-        "nbf_not_number": Mismatch("nbf is not part of the contract (T6/T7)", "키트 이슈", 177),
-    },
-}
+KNOWN_MISMATCH: dict[str, dict[str, Mismatch]] = {}

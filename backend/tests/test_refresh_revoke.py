@@ -311,17 +311,40 @@ def test_a_successor_already_rotated_is_not_handed_out_again(
     assert not AuditEvent.objects.filter(kind="token.refresh_grace").exists()
 
 
-def test_grace_is_for_the_tokens_own_client(
+def test_a_spent_token_from_another_client_is_reuse_even_within_the_grace(
+    owner_client: Client, dcr_client: OAuthClient, cimd_client: OAuthClient
+) -> None:
+    """The grace is for the token's own client (a concurrent refresh); a spent token that turns
+    up at another client is a leak signal, stronger than a retry (#192)."""
+    first = obtain_tokens(owner_client, dcr_client)
+    winner = refresh(owner_client, dcr_client, str(first["refresh_token"])).json()
+
+    response = refresh(owner_client, cimd_client, str(first["refresh_token"]))
+
+    assert error_of(response) == "invalid_grant"
+    family = RefreshTokenFamily.objects.get()
+    assert family.revoked_at is not None
+    assert family.revoked_reason == "refresh_reuse"
+    assert not AuditEvent.objects.filter(kind="token.refresh_grace").exists()
+    event = AuditEvent.objects.get(kind="token.reuse_detected")
+    assert event.client_id == cimd_client.client_id
+    assert event.detail == {"resource": PORTFOLIO, "family": family.pk}
+    # The winner's successor died with the family.
+    assert error_of(refresh(owner_client, dcr_client, winner["refresh_token"])) == "invalid_grant"
+
+
+def test_a_live_token_from_another_client_is_only_refused(
     owner_client: Client, dcr_client: OAuthClient, cimd_client: OAuthClient
 ) -> None:
     first = obtain_tokens(owner_client, dcr_client)
-    refresh(owner_client, dcr_client, str(first["refresh_token"]))
 
     response = refresh(owner_client, cimd_client, str(first["refresh_token"]))
 
     assert error_of(response) == "invalid_grant"
     assert RefreshTokenFamily.objects.get().revoked_at is None
-    assert not AuditEvent.objects.filter(kind="token.refresh_grace").exists()
+    assert not AuditEvent.objects.filter(kind__in=["token.reuse_detected"]).exists()
+    # The token still works for its own client.
+    assert refresh(owner_client, dcr_client, str(first["refresh_token"])).status_code == 200
 
 
 def test_a_revoked_family_gets_no_grace(owner_client: Client, dcr_client: OAuthClient) -> None:

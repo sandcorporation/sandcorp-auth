@@ -183,7 +183,7 @@ admin → 감사 사건(`/<admin>/audit/auditevent/`). 읽기 전용(추가·수
 | `token.refreshed` | 리프레시로 토큰 재발급 |
 | `token.refresh_grace` | 방금 회전된 리프레시 토큰이 유예 안에 같은 클라이언트에서 다시 옴(동시 갱신) → 같은 새 토큰을 다시 줌 |
 | `token.revoked` | `/revoke` 또는 admin 패밀리 폐기 |
-| `token.reuse_detected` | 이미 쓴 리프레시 토큰이 다시 옴 → 패밀리 전체 폐기 |
+| `token.reuse_detected` | 이미 쓴 리프레시 토큰이 다시 옴(유예 밖, 또는 다른 클라이언트가 냄 — 유예 안이어도) → 패밀리 전체 폐기 |
 | `token.code_reuse_detected` | 이미 쓴 인가 코드가 다시 옴 |
 
 ### 요청 제한
@@ -318,7 +318,7 @@ docker exec sandcorp-auth-web-1 python manage.py dumpdata --natural-foreign --in
 | 커넥터 등록이 안 된다 | DCR이면 `client.registered`가 있는지(없으면 등록 요청 10회/시간 한도), CIMD면 `client.cimd_rejected`의 detail(이유) |
 | 동의 뒤 사이트로 못 돌아간다 | `consent.granted`·`authorization_code.issued`가 있으면 사이트 쪽(리다이렉트 URI 일치, state) 문제 |
 | 토큰 교환이 실패한다 | `token.issued`가 없다 → web 로그(`docker logs sandcorp-auth-web-1`)의 `/token` 응답 코드, 기밀 클라이언트면 시크릿(401 `invalid_client`), `token.code_reuse_detected` |
-| 갑자기 다시 로그인하라 한다 | `token.reuse_detected`(리프레시 토큰이 유예(30초) 밖에서 두 번 쓰여 패밀리가 폐기됨 — 바로 앞에 `token.refresh_grace`가 많으면 클라이언트가 갱신을 동시에 오래 끌고 있다), `consent.revoked`, `token.revoked` |
+| 갑자기 다시 로그인하라 한다 | `token.reuse_detected`(리프레시 토큰이 유예(30초) 밖에서 두 번 쓰이거나, 이미 쓴 토큰을 **다른 클라이언트**가 내서 패밀리가 폐기됨 — 후자는 유예 안에서도 폐기이고 감사 기록의 `client_id`가 낸 쪽(패밀리 클라이언트가 아닌 쪽)이다. 아직 안 쓴 토큰을 다른 클라이언트가 낸 것은 거절만 하고 폐기·알람이 없다. 바로 앞에 `token.refresh_grace`가 많으면 클라이언트가 갱신을 동시에 오래 끌고 있다), `consent.revoked`, `token.revoked` |
 | 사이트가 토큰을 거부한다 | `signing_keys list`(활성 키), 메타데이터의 `issuer`가 `https://auth.sandcorp.co.kr`인지(`SITE_URL`), 토큰 `aud`가 사이트의 resource URL인지 |
 
 ## 7. 알려진 제약
@@ -510,9 +510,10 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 
 인프라 조각(시각·난수·외부 호출 관문·주기 작업)만 키트 `sandcorp-kit`이 맡는다. 인가 서버·계정·토큰·서명·요청 제한은 이 앱 것 그대로다.
 
-- **의존**: `backend/pyproject.toml`의 `[tool.uv.sources]`가 공개 저장소 `sandcorporation/sandcorp-kit`의 `django/` 하위 패키지를 https git으로 받는다(자격증명·build-args 없음). 판은 키트 태그 `django-vX.Y.Z`(지금 `django-v0.4.0`)로 고정한다. 이미지 build 단계에만 `git`이 들어간다(runtime 이미지에는 없다).
+- **의존**: `backend/pyproject.toml`의 `[tool.uv.sources]`가 공개 저장소 `sandcorporation/sandcorp-kit`의 `django/` 하위 패키지를 https git으로 받는다(자격증명·build-args 없음). 판은 키트 태그 `django-vX.Y.Z`(지금 `django-v0.5.0`)로 고정한다. 이미지 build 단계에만 `git`이 들어간다(runtime 이미지에는 없다).
 - **켜진 모듈**: `sandcorp_kit.core`·`sandcorp_kit.jobs`(주기 작업, 새 테이블 `kit_jobs_*`; 웹훅 전송은 jobs에 없다)(단일 테넌트, `SANDCORP_KIT = {"TENANCY": "single"}`). 새 테이블은 앱 라벨 `kit_core`로 추가된다(기존 테이블 무변경). `default` 테넌트 한 행은 키트가 처음 필요로 할 때 만든다.
 - **0.4.0(#185)**: 켠 모듈(core·jobs)에는 새 마이그레이션이 없다(0.4.0의 새 마이그레이션은 storage·documents·payments·privacy·notify·auth 앱 것이고 이 앱은 그 앱을 켜지 않는다). 새 설정·키도 필요 없다 — 웹훅 비밀·암호화 키(`KIT_ENCRYPTION_KEYS` 등)는 `kit_notify`를 쓸 때만이고, 이 앱의 웹훅은 jobs Outbox다. 시스템 점검은 `check`가 이슈 없음, `check --deploy`는 위 의도한 셋(W005·W008·W021)뿐이다.
+- **0.5.0(#163 #174–#177)**: core·jobs에는 새 마이그레이션이 없고 운영 `.env`에 바뀔 것도 없다. 0.5.0의 새 설정(`AUTH["REFRESH_REUSE_GRACE"]`·`TRUSTED_ISSUERS[…]["typ"]`·`["check_nbf"]`)과 점검 `kit_auth.E006`–`E008`은 키트 `auth` 앱의 것이고 이 앱은 그 앱을 켜지 않는다(인가 서버·토큰 검증은 키트로 바꾸지 않는다) — 리프레시 유예는 앱 자신의 `REFRESH_TOKEN_REUSE_GRACE_SECONDS`(기본 30)가 그대로 맡는다. `check`·`check --deploy` 결과는 0.4.0과 같다.
 - **되돌리기**: 코드만 옛 이미지로 돌리면 된다(옛 코드는 새 테이블을 쓰지 않는다). 테이블까지 지우려면 `manage.py migrate kit_core zero` — Outbox 행이 없을 때만.
 - 키트 `/healthz`(프로세스)·`/readyz`(DB·Outbox 적체·워커 박동 90초·운영 설정)는 라우팅돼 있다(#170). `/readyz`는 **배포 뒤 확인 전용**이라 `deploy.sh`가 워커 교체 뒤에 한 번 부르고, 워커가 아직 안 뜬 상태에서는 503(`worker: stale`)이 정상이다. web 컨테이너의 healthcheck는 `/api/health`(DB 왕복만) 그대로다 — 워커가 먼저 안 뜬 배포에서 web이 영원히 unhealthy가 되지 않게 한다. 호스트 헤더는 `DJANGO_ALLOWED_HOSTS` 첫 값.
 

@@ -6,7 +6,15 @@ Translation of the vector's fixtures: the issuer `iss` is the app's own (`SITE_U
 `iss` values are mapped onto it (a trailing `/` stays a trailing `/`); the vector's owner sub is
 `user-1`; the `tenant` claim and the vector's RS256 / `gv` cases are the kit's own and skipped.
 Only the verdict and the class of the reason are compared (the validator names a rejection in
-its own words)."""
+its own words).
+
+`typ` and `nbf` cases (kit 0.5.0, #156 #157) are per-issuer policy of the kit's resource server
+(`TRUSTED_ISSUERS[...]["typ"]`, `["check_nbf"]`), not rules of the contract (T1-T10 look at
+neither) and this app is the issuer: they are `SKIP`ped like `scope_map`. The two
+`typ_jwt_allowed_id_token_shape_*` cases stay: the reference validator refuses an ID-token shaped
+token by its claims whatever the header says, and `issuer_config` is read but not applied. What a
+kit resource server sets for this issuer is checked against the kit itself in
+`tests/test_kit_issuer_config.py`."""
 
 import base64
 import json
@@ -34,6 +42,7 @@ VECTOR = load("resource-token.json")
 FIXTURES = VECTOR["fixtures"]
 KEYS = {"claims", "audience", "advance", "typ", "sign", "rotate_after_warmup"}
 KEYS |= {"jwks_down_after_warmup"}
+KEYS |= {"issuer_config"}
 KEYS |= {"scope_map"}  # kit 0.2.0: skipped below (the app has no scope_map)
 
 pytestmark = pytest.mark.django_db
