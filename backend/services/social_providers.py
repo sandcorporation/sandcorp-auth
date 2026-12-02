@@ -236,7 +236,9 @@ class GoogleProvider:
             raise SocialLoginFailed("id_token_azp")
         exp = claims.get("exp")
         now = get_clock().now().timestamp()
-        if isinstance(exp, bool) or not isinstance(exp, int | float) or now > exp + LEEWAY_SECONDS:
+        if isinstance(exp, bool) or not isinstance(exp, int | float):
+            raise SocialLoginFailed("id_token_exp")
+        if now > exp + LEEWAY_SECONDS:
             raise SocialLoginFailed("id_token_expired")
         sent = claims.get("nonce")
         if not nonce or not isinstance(sent, str) or not hmac.compare_digest(sent, nonce):

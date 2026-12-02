@@ -314,7 +314,7 @@ docker exec sandcorp-auth-web-1 python manage.py dumpdata --natural-foreign --in
 
 | 증상 | 볼 곳 |
 | --- | --- |
-| 로그인이 안 된다 | `login.password_failed`·`login.totp_failed`·`login.locked`·`login.delayed`(IP 차단이면 3절 「요청 제한」) |
+| 로그인이 안 된다 | `login.password_failed`·`login.totp_failed`·`login.locked`·`login.delayed`(IP 차단이면 3절 「요청 제한」). 소셜 로그인이면 `login.social_failed`의 `reason`(9절) |
 | 커넥터 등록이 안 된다 | DCR이면 `client.registered`가 있는지(없으면 등록 요청 10회/시간 한도), CIMD면 `client.cimd_rejected`의 detail(이유) |
 | 동의 뒤 사이트로 못 돌아간다 | `consent.granted`·`authorization_code.issued`가 있으면 사이트 쪽(리다이렉트 URI 일치, state) 문제 |
 | 토큰 교환이 실패한다 | `token.issued`가 없다 → web 로그(`docker logs sandcorp-auth-web-1`)의 `/token` 응답 코드, 기밀 클라이언트면 시크릿(401 `invalid_client`), `token.code_reuse_detected` |
@@ -369,7 +369,7 @@ rm .env
 - Kakao: `https://auth.sandcorp.co.kr/login/kakao/callback`
 - GitHub: `https://auth.sandcorp.co.kr/login/github/callback`
 
-서비스는 세 제공자 모두 `state`(세션에 묶음, 10분·1회)와 PKCE S256을 쓰고, Google에는 `nonce`도 보낸다. Google `id_token`은 Google JWKS로 RS256 서명·`aud`(= `GOOGLE_CLIENT_ID`)·`iss`(`accounts.google.com`)·`exp`·`nonce`를 검사한다. Kakao는 액세스 토큰으로 `/v2/user/me`를 읽는다(OIDC 아님). GitHub는 액세스 토큰으로 `api.github.com/user`(제공자 `sub` = 숫자 `id` — `login` 이름은 바뀔 수 있다)와 `/user/emails`(primary이면서 verified인 주소만 이메일로 쓰고, 없으면 이메일 없음)를 읽는다(OIDC 아님). 콜백 실패는 로그인 실패와 같은 IP 제한(`login`, 15분 5회)에 세고, 감사 로그 `login.social_failed`의 `reason`에 까닭이 남는다(`state_mismatch`·`id_token_nonce`·`id_token_aud`·`id_token_expired`·`google_token_status_400` 등). 사용자가 제공자 화면에서 취소한 것(`cancelled`)은 세지 않는다.
+서비스는 세 제공자 모두 `state`(세션에 묶음, 10분·1회)와 PKCE S256을 쓰고, Google에는 `nonce`도 보낸다. Google `id_token`은 Google JWKS로 RS256 서명·`aud`(= `GOOGLE_CLIENT_ID`)·`azp`(있으면 `GOOGLE_CLIENT_ID`와 같아야 한다)·`iss`(`accounts.google.com`)·`exp`(시계 오차 30초까지 허용, 접근 토큰 규칙 T10과 같다)·`nonce`를 검사한다. 세 제공자 모두 토큰 응답에 `token_type`이 있으면 `bearer`(대소문자 무시)만 받는다(없으면 받는다). Kakao는 액세스 토큰으로 `/v2/user/me`를 읽는다(OIDC 아님). GitHub는 액세스 토큰으로 `api.github.com/user`(제공자 `sub` = 숫자 `id` — `login` 이름은 바뀔 수 있다)와 `/user/emails`(primary이면서 verified인 주소만 이메일로 쓰고, 없으면 이메일 없음)를 읽는다(OIDC 아님). 콜백 실패는 로그인 실패와 같은 IP 제한(`login`, 15분 5회)에 세고, 감사 로그 `login.social_failed`의 `reason`에 까닭이 남는다(`state_mismatch`·`id_token_nonce`·`id_token_aud`·`id_token_azp`·`id_token_expired`·`id_token_exp`(`exp`가 숫자가 아님)·`google_token_status_400`·`<제공자>_token_type`(`google_token_type`·`kakao_token_type`·`github_token_type` — 토큰 응답의 `token_type`이 bearer가 아님) 등). 사용자가 제공자 화면에서 취소한 것(`cancelled`)은 세지 않는다.
 
 ### Google — 보류
 
