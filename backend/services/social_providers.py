@@ -4,8 +4,10 @@ nonce) and turns the code from its callback into an `ExternalProfile`, refusing 
 cannot trust (`SocialLoginFailed`).
 
 Google's `id_token` is checked here, not trusted from the TLS channel alone: RS256 signature
-against Google's JWKS, `aud` = our client id, `iss` = accounts.google.com, `exp` (with
-`get_clock()`), and `nonce` = the one this login sent. Kakao's profile comes from its user API
+against Google's JWKS, `aud` = our client id, `azp` (when present) = our client id,
+`iss` = accounts.google.com, `exp` (with `get_clock()`, 30 s of skew), and `nonce` = the one this
+login sent. Every token answer's `token_type`, when it names one, has to be `bearer`.
+Kakao's profile comes from its user API
 with the access token (Kakao Login without OIDC); its email is optional and counts as verified
 only when Kakao says it is both valid and verified. GitHub's profile is `/user` (provider_sub =
 the numeric `id`; `login` can be renamed) and its email is the one `/user/emails` marks both
@@ -56,8 +58,9 @@ GITHUB_EMAILS_URL: Final = "https://api.github.com/user/emails"
 GITHUB_SCOPE: Final = "read:user user:email"
 GITHUB_API_VERSION: Final = "2022-11-28"
 
-# Clock skew allowed when checking `exp`.
-LEEWAY_SECONDS: Final = 60
+# Clock skew allowed when checking `exp`: the same 30 seconds as T10 of the access token rules
+# (`docs/resource-server-token-validation.md`) and the sandcorp-kit (#181).
+LEEWAY_SECONDS: Final = 30
 
 
 class SocialLoginFailed(Exception):
@@ -118,7 +121,7 @@ def _token_answer(url: str, data: dict[str, str], what: str) -> JSONObject:
     """A token endpoint's answer. RFC 6749 7.1: a client does not use a token of a kind it does not
     understand. The access token is sent as a Bearer, so `token_type` has to be `bearer` (the
     case does not matter) when the answer names one. An answer that leaves it out is taken as it
-    is: it is optional in practice and the id_token/profile checks that follow do not depend on it."""
+    is: the field is optional in practice and the checks that follow do not depend on it."""
     answer = _post(url, data, what)
     if "token_type" in answer:
         token_type = answer["token_type"]
@@ -233,7 +236,7 @@ class GoogleProvider:
             raise SocialLoginFailed("id_token_azp")
         exp = claims.get("exp")
         now = get_clock().now().timestamp()
-        if not isinstance(exp, int | float) or exp + LEEWAY_SECONDS <= now:
+        if isinstance(exp, bool) or not isinstance(exp, int | float) or now > exp + LEEWAY_SECONDS:
             raise SocialLoginFailed("id_token_expired")
         sent = claims.get("nonce")
         if not nonce or not isinstance(sent, str) or not hmac.compare_digest(sent, nonce):

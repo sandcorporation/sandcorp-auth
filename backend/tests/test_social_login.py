@@ -436,6 +436,7 @@ def test_a_callback_for_another_provider_is_refused(
         ({"azp": 7}, "id_token_azp"),
         ({"azp": [settings.GOOGLE_CLIENT_ID]}, "id_token_azp"),
         ({"exp": True}, "id_token_expired"),
+        ({"exp": "9999999999"}, "id_token_expired"),
     ],
 )
 def test_id_tokens_google_would_not_vouch_for_are_refused(
@@ -450,9 +451,7 @@ def test_id_tokens_google_would_not_vouch_for_are_refused(
     assert AuditEvent.objects.get(kind=audit.SOCIAL_LOGIN_FAILED).detail["reason"] == reason
 
 
-def login_with(
-    client: Client, fake: FakeProviders, provider: str, next_url: str
-) -> TestResponse:
+def login_with(client: Client, fake: FakeProviders, provider: str, next_url: str) -> TestResponse:
     if provider == "google":
         return google_login(client, fake, next_url)
     if provider == "kakao":
@@ -511,8 +510,18 @@ def test_expiry_is_judged_by_the_service_clock(
     client.post("/logout")
     query = start(client, "google", next_url)
     now = int(frozen_clock.now().timestamp())
-    fake_providers.google_codes["the-code"] = google_claims(query, iat=now - 7200, exp=now - 61)
+    fake_providers.google_codes["the-code"] = google_claims(query, iat=now - 7200, exp=now - 31)
     assert callback(client, "google", query).status_code == 400
+
+
+@pytest.mark.parametrize(("seconds_ago", "taken"), [(29, True), (31, False)])
+def test_an_expired_id_token_is_taken_for_30_seconds_of_clock_skew_only(
+    client: Client, fake_providers: FakeProviders, next_url: str, seconds_ago: int, taken: bool
+) -> None:
+    """Same leeway as T10 of the access token rules (`exp + 30`)."""
+    now = int(get_clock().now().timestamp())
+    response = google_login(client, fake_providers, next_url, iat=now - 7200, exp=now - seconds_ago)
+    assert (response.status_code == 302) is taken
 
 
 def test_an_id_token_signed_by_another_key_is_refused(

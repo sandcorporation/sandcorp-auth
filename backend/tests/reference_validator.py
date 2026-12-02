@@ -15,7 +15,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Literal, NotRequired, Protocol, TypedDict
+from typing import Literal, NotRequired, Protocol, TypedDict, TypeGuard
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -225,7 +225,7 @@ def _verify(token: str, *, jwks: JwksCache, audience: str, clock: Clock) -> Acce
     return verified
 
 
-def _is_integer(value: object) -> bool:
+def _is_integer(value: object) -> TypeGuard[int]:
     """A JSON integer. Python's `bool` is an `int`, so `isinstance(value, int)` alone would take
     `true` for 1 (T7)."""
     return isinstance(value, int) and not isinstance(value, bool)
