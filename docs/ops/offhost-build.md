@@ -22,11 +22,11 @@ production push ─▶ Jenkins sandcorp-auth ─▶ GHCR 이미지 확인·pull 
 
 정석은 main에 revert PR을 만든다. PR 검사가 통과하고 병합되면 Actions가 revert 커밋 이미지를 만들고 production을 승격하며 Jenkins가 이를 배포한다.
 
-급할 때 Jenkins `ROLLBACK_SHA`에는 **GHCR에 이미 게시된 이미지의 sha**를 지정할 수 있다. 이는 production 브랜치를 바꾸지 않는다. 이후 main에 revert PR을 올려 운영과 저장소를 일치시킨다. DB migration은 앞으로만 진행하므로, 새 스키마를 읽지 못하는 이전 이미지로 되돌릴 때는 DB를 별도로 처리해야 한다.
+급할 때 Jenkins `ROLLBACK_SHA`에는 **GHCR에 이미 게시된 이미지의 sha**를 지정할 수 있다. 이는 production 브랜치를 바꾸지 않는다. 이후 main에 revert PR을 올려 운영과 저장소를 일치시킨다. 웹훅·워커(#169·#170) 이전 판으로 되돌릴 때는 워커를 먼저 내리고 Outbox의 남은 행을 옛 표로 옮겨야 한다 — 순서는 `docs/operations.md` 11절 「되돌리기」. DB migration은 앞으로만 진행하므로, 새 스키마를 읽지 못하는 이전 이미지로 되돌릴 때는 DB를 별도로 처리해야 한다.
 
 ## 운영 환경
 
 - compose 프로젝트 `sandcorp-auth`, 파일 `docker-compose.prod.yml` + `docker-compose.oracle.yml`, 서비스 `web`.
-- Jenkins는 oracle에서 DB 접속 대기 → migrate → web 교체 → 헬스 확인을 수행한다. 운영 `.env`는 oracle의 Jenkins 워크스페이스(`/var/jenkins_home/workspace/sandcorp-auth/.env`)에 둔다.
+- Jenkins는 oracle에서 DB 접속 대기 → migrate → web 교체 → 헬스 확인 → worker 교체 → `/readyz` 확인을 수행한다. 운영 `.env`는 oracle의 Jenkins 워크스페이스(`/var/jenkins_home/workspace/sandcorp-auth/.env`)에 둔다.
 - 컨테이너의 `AUTH_IMAGE`는 GHCR의 sha 태그다. GlitchTip release(`SENTRY_RELEASE`)는 배포 sha를 사용한다.
 - Oracle Docker 데몬은 `ghcr.io`에서 pull할 권한이 있어야 한다.

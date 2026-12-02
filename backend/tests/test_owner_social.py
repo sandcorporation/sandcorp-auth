@@ -13,6 +13,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.test import Client, override_settings
+from sandcorp_kit.core import worker
 
 from accounts.models import ExternalIdentity, Member, TermsAgreement
 from audit.models import AuditEvent
@@ -20,7 +21,7 @@ from oauth.models import AuthorizationCode, Consent, RefreshToken, RefreshTokenF
 from oauth.models import Client as OAuthClient
 from services import audit
 from services.merge import MergeRefused, merge_member_into_owner
-from services.webhooks import deliver_due, set_webhook
+from services.webhooks import set_webhook
 from tests.conftest import (
     OWNER_PASSWORD,
     OWNER_USERNAME,
@@ -316,7 +317,7 @@ def test_merge_moves_identities_and_consents_and_announces_user_merged(
     event = AuditEvent.objects.get(kind=audit.MEMBER_MERGED)
     assert event.detail["from_sub"] == sub and len(event.detail["terms_agreed"]) == 2
 
-    deliver_due()
+    worker.run_once("test")
     ((url, body, headers),) = fake_webhooks.sent
     assert url == HOOK_URL
     payload = json.loads(body)
@@ -372,7 +373,7 @@ def test_merge_stops_when_the_owner_already_has_that_provider(
         call_command("members", "merge", "--from", member.username, "--into", OWNER_USERNAME)
     assert User.objects.filter(pk=member.pk).exists()
     assert RefreshTokenFamily.objects.get(user=member).revoked_at is None
-    deliver_due()
+    worker.run_once("test")
     assert fake_webhooks.sent == []
 
 

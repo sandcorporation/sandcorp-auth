@@ -37,6 +37,7 @@
    - 본문 `{"id": <ULID>, "type": "user.deleted", "sub": "...", "occurred_at": "<ISO 8601 UTC>"}`, 헤더 `X-Sandcorp-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`, `X-Sandcorp-Event`, `X-Sandcorp-Delivery`(= `id`). 받는 쪽 검증은 `docs/resource-server-token-validation.md` 11절(5분 창, `id` 중복 무시).
    - **요청 안에서 보내지 않는다.** 탈퇴 트랜잭션은 `WebhookDelivery` 행만 남기고, 전송기 `manage.py webhooks deliver`(5분마다)가 보낸다. 행은 조건부 update로 선점(10분 임대)하므로 전송기가 겹쳐 돌아도 한 번만 보낸다.
    - 2xx면 끝. 그 밖은 실패 뒤 5분·15분·1시간·3시간·6시간·12시간·24시간 뒤 다시 보내고(최대 8번, 약 2일), 8번째도 실패하면 포기(`gave_up_at`)한다. 포기한 전송은 `webhooks list`에 보인다. 본문과 `id`는 시도마다 같고 서명(`t`)만 새로 만든다.
+   - (#169 이후) 전송 대기열은 `WebhookDelivery` 대신 sandcorp-kit Outbox(topic `auth.webhook`)이고, 위의 재시도 간격은 키트 표(1·5·15·60·180·360·720분, 8번째에 포기)로 바뀌었다. 본문·서명·헤더는 그대로다. 옛 표는 남은 행만 비우고 사라진다.
 7. **주기 실행.** 저장소에 주기 작업 관례가 없어서(Jenkins는 push 때 배포만) 운영 호스트의 cron으로 돌린다(`docs/operations.md` 11절): 5분마다 `webhooks deliver`, 하루 한 번 `members purge`.
 
 ## 결과

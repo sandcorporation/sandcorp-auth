@@ -3,6 +3,7 @@
 
 import base64
 import io
+import json
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
@@ -453,3 +454,43 @@ def test_admin_change_form_checks_redirect_uris(
     owner_client.post(change, {"name": site.name, "redirect_uris": '["http://127.0.0.1:9/cb"]'})
     site.refresh_from_db()
     assert site.redirect_uris == ["http://127.0.0.1:9/cb"]
+
+
+def test_admin_change_form_checks_the_webhook_url(
+    owner_client: Client, portfolio_site_client: ConfidentialClient
+) -> None:
+    """The same rule as `set_webhook` (https, port 443, a URL the outbound gate accepts), shown as
+    a form error — not a server error."""
+    site, _ = portfolio_site_client
+    change = f"{ADMIN_CLIENTS}{site.pk}/change/"
+
+    def post(url: str) -> TestResponse:
+        return owner_client.post(
+            change,
+            {
+                "name": site.name,
+                "redirect_uris": json.dumps(site.redirect_uris),
+                "webhook_url": url,
+                "active": "on",
+            },
+        )
+
+    for bad in (
+        "https://hook.example:8443/h",
+        "http://hook.example/h",
+        "https://user:pw@hook.example/h",
+    ):
+        response = post(bad)
+        assert response.status_code == 200, bad  # the form again, with the error
+        assert "웹훅 URL" in response.content.decode()
+        site.refresh_from_db()
+        assert site.webhook_url == ""
+
+    assert post("https://hook.example/auth/webhook").status_code == 302
+    site.refresh_from_db()
+    assert site.webhook_url == "https://hook.example/auth/webhook"
+    assert site.webhook_secret_encrypted is not None
+
+    # A URL stored before the port rule does not block editing something else.
+    OAuthClient.objects.filter(pk=site.pk).update(webhook_url="https://hook.example:8443/h")
+    assert post("https://hook.example:8443/h").status_code == 302

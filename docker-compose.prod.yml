@@ -34,3 +34,24 @@ services:
     cpus: 0.6
     mem_limit: 512m
     restart: unless-stopped
+
+  # The sandcorp-kit worker (#170): the same image and .env as web, no port. It sends the Outbox
+  # (webhooks) and runs the periodic jobs; it writes a heartbeat the health check and /readyz read.
+  worker:
+    image: ${AUTH_IMAGE:-sandcorp-auth-web:latest}
+    env_file: [.env]
+    environment:
+      DJANGO_DEBUG: "0"
+      SENTRY_DSN: ${SENTRY_DSN_BACKEND:-}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+    command: ["python", "manage.py", "kit_worker"]
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "worker_health"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+    cpus: 0.4
+    mem_limit: 384m
+    restart: unless-stopped

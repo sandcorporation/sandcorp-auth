@@ -29,7 +29,7 @@ COPY --from=build /opt/venv /opt/venv
 WORKDIR /app/backend
 COPY backend/ ./
 RUN DJANGO_SECRET_KEY=collectstatic-only SIGNING_KEY_ENCRYPTION_KEY=collectstatic-only python manage.py collectstatic --noinput \
- && useradd --uid 1000 --no-create-home app
+ && useradd --uid 1000 --create-home app
 USER app
 EXPOSE 8000
 CMD ["sh", "-c", "exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers ${GUNICORN_WORKERS:-2} --timeout 30 --access-logfile -"]

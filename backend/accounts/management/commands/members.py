@@ -36,6 +36,7 @@ class Command(BaseCommand):
             self.stdout.write(f"  {sub}")
         self.stdout.write(f"감사 기록(1년 지남) {report.audit_events}건")
         self.stdout.write(f"끝난 웹훅 전송(30일 지남) {report.webhook_deliveries}건")
+        self.stdout.write(f"끝난 웹훅 Outbox 행(30일 지남) {report.webhook_outbox}건")
         if not dry_run:
             self.stdout.write(f"쉬는 요청 제한 카운터 {report.throttle_counters}건")
 

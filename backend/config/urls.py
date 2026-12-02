@@ -16,6 +16,10 @@ urlpatterns = [
     path(settings.ADMIN_PATH + "logout/", logout_view, name="admin_logout"),
     path(settings.ADMIN_PATH, admin.site.urls),
     path("api/", api.urls),
+    # The kit's /healthz (process) and /readyz (database, worker heartbeat, Outbox backlog) —
+    # the deploy script's check after the worker is replaced (#170). The `web` container's own
+    # health check stays /api/health.
+    path("", include("sandcorp_kit.core.urls")),
     path("", include("accounts.urls")),
     path("", include("oauth.urls")),
 ]

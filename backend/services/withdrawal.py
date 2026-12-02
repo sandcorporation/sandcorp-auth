@@ -13,8 +13,9 @@
 `purge_withdrawn` (`manage.py members purge`, daily) erases, PURGE_AFTER after withdrawal, the
 email, name, remaining identities, terms agreements and consents; the User and Member rows stay
 as the tombstone of the `sub` (never reused), with `withdrawn_at` and `purged_at`. The same run
-deletes audit events older than AUDIT_RETENTION, finished webhook deliveries older than
-PURGE_AFTER and idle request-limit counters (they hold IPs).
+deletes audit events older than AUDIT_RETENTION, finished webhook deliveries (the old table and
+the kit's Outbox rows of `auth.webhook`) older than PURGE_AFTER and idle request-limit counters
+(they hold IPs).
 """
 
 from dataclasses import dataclass, field
@@ -23,6 +24,7 @@ from typing import Final
 
 from django.contrib.auth.models import User
 from django.db import transaction
+from sandcorp_kit.core.models import Outbox
 
 from accounts.models import ExternalIdentity, Member, TermsAgreement
 from adapters.clock import get_clock
@@ -33,7 +35,7 @@ from services import audit, throttle
 from services.audit import JSON
 from services.consents import revoke_consent
 from services.locks import lock_account
-from services.webhooks import enqueue_user_deleted
+from services.webhooks import OUTBOX_TOPIC, enqueue_user_deleted
 
 CONFIRM_PHRASE: Final = "탈퇴합니다"
 PURGE_AFTER: Final = timedelta(days=30)
@@ -87,6 +89,7 @@ class PurgeReport:
     members: list[str] = field(default_factory=list)
     audit_events: int = 0
     webhook_deliveries: int = 0
+    webhook_outbox: int = 0
     throttle_counters: int = 0
 
 
@@ -103,15 +106,22 @@ def purge_withdrawn(*, dry_run: bool = False) -> PurgeReport:
     finished = WebhookDelivery.objects.filter(created_at__lte=now - PURGE_AFTER).exclude(
         delivered_at__isnull=True, gave_up_at__isnull=True
     )
+    # The kit's Outbox rows that ended (done, dead, unknown: `finished_at` is set); the ones still
+    # waiting or sending stay. Until the kit's retention policy takes this over (A9).
+    finished_outbox = Outbox.objects.filter(
+        topic=OUTBOX_TOPIC, finished_at__isnull=False, finished_at__lte=now - PURGE_AFTER
+    )
     report = PurgeReport(members=[member.user.get_username() for member in due])
     if dry_run:
         report.audit_events = old_events.count()
         report.webhook_deliveries = finished.count()
+        report.webhook_outbox = finished_outbox.count()
         return report
     for member in due:
         _purge_member(member)
     report.audit_events, _ = old_events.delete()
     report.webhook_deliveries, _ = finished.delete()
+    report.webhook_outbox, _ = finished_outbox.delete()
     report.throttle_counters = throttle.purge_stale()
     return report
 
