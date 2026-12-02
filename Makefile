@@ -54,7 +54,7 @@ prod-local-down:
 	docker compose -p sandcorp-auth-local -f docker-compose.prod.yml -f docker-compose.prod-local.yml down -v
 
 # sandcorp-kit 계약 벡터(spec/vectors/auth)를 backend/tests/fixtures/kit_vectors/로 복사한다(커밋 대상, #168).
-# KIT_SHA는 backend/pyproject.toml의 키트 고정과 같은 전체 커밋. 예: make sync-kit-vectors KIT_SHA=92ef2bdc8056d15f81d70f494e82c89723610a23
+# KIT_SHA는 backend/pyproject.toml의 키트 고정과 같은 전체 커밋. 예: make sync-kit-vectors KIT_SHA=cf56c5242cbb8defa02447d415f3a6543b398bdc
 sync-kit-vectors:
 	@test -n "$(KIT_SHA)" || { echo "KIT_SHA=<전체 40자 커밋> 필요"; exit 1; }
 	scripts/sync_kit_vectors.sh $(KIT_SHA)

@@ -34,6 +34,7 @@ VECTOR = load("resource-token.json")
 FIXTURES = VECTOR["fixtures"]
 KEYS = {"claims", "audience", "advance", "typ", "sign", "rotate_after_warmup"}
 KEYS |= {"jwks_down_after_warmup"}
+KEYS |= {"scope_map"}  # kit 0.2.0: skipped below (the app has no scope_map)
 
 pytestmark = pytest.mark.django_db
 

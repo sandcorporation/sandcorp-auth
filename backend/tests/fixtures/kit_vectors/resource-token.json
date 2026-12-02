@@ -272,7 +272,70 @@
         "accepted": false,
         "reason": "unknown_kid"
       }
+    },
+    {
+      "name": "scope_map_flat_scope",
+      "scope_map": {
+        "admin": [
+          "booking.*"
+        ]
+      },
+      "claims": {
+        "scope": "admin login"
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null,
+        "scopes": [
+          "booking.*",
+          "login"
+        ],
+        "raw_scopes": [
+          "admin",
+          "login"
+        ]
+      }
+    },
+    {
+      "name": "scope_map_string_value_is_one_pattern",
+      "scope_map": {
+        "editor": "booking.update"
+      },
+      "claims": {
+        "scope": "editor"
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null,
+        "scopes": [
+          "booking.update"
+        ],
+        "raw_scopes": [
+          "editor"
+        ]
+      }
+    },
+    {
+      "name": "scope_map_leaves_other_scopes",
+      "scope_map": {
+        "admin": [
+          "booking.*"
+        ]
+      },
+      "claims": {
+        "scope": "booking.read"
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null,
+        "scopes": [
+          "booking.read"
+        ],
+        "raw_scopes": [
+          "booking.read"
+        ]
+      }
     }
   ],
-  "runner": "매 사례: 고정 시계, 정상 토큰 하나로 JWKS 를 미리 받는다(warmup) → rotate_after_warmup 이면 키 회전 → jwks_down_after_warmup 이면 JWKS 를 내리고 601초 흐름(캐시 만료) → 토큰 발급(claims 덮어쓰기, null 은 지움; typ null 은 헤더 없음) → advance 초 흐름 → audience 를 주면 그것으로 검증. sign: hs256·none·other_key(JWKS 에 없는 키)·tamper_payload(서명 뒤 본문 바꿈)·garbage. 고정 시계는 2026-03-01T09:00:00Z(1772355600)."
+  "runner": "매 사례: 고정 시계, 정상 토큰 하나로 JWKS 를 미리 받는다(warmup) → rotate_after_warmup 이면 키 회전 → jwks_down_after_warmup 이면 JWKS 를 내리고 601초 흐름(캐시 만료) → 토큰 발급(claims 덮어쓰기, null 은 지움; typ null 은 헤더 없음) → advance 초 흐름 → audience 를 주면 그것으로 검증. scope_map 이 있으면 그 issuer 설정(`TRUSTED_ISSUERS[i].scope_map`)으로 검증하고 받은 토큰의 `scopes`(매핑 뒤)·`raw_scopes`(발급자 원본)가 expect 의 `scopes`·`raw_scopes` 와 집합으로 같아야 한다(없으면 `booking.read` 하나). sign: hs256·none·other_key(JWKS 에 없는 키)·tamper_payload(서명 뒤 본문 바꿈)·garbage. 고정 시계는 2026-03-01T09:00:00Z(1772355600)."
 }
