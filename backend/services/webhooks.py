@@ -37,7 +37,7 @@ from adapters.randomness import get_randomness
 from adapters.webhook_http import get_webhook_http
 from oauth.models import Client, WebhookDelivery
 from services import audit
-from services.crypto import decrypt_secret, encrypt_secret
+from services.crypto import open_secret, seal
 from services.members import new_ulid
 
 USER_DELETED: Final = "user.deleted"
@@ -103,13 +103,16 @@ def set_webhook(
         fields.append("webhook_url")
         if not url:
             client.webhook_secret_encrypted = None
-            fields.append("webhook_secret_encrypted")
+            client.webhook_secret_sealed = None  # type: ignore[assignment]
+            fields += ["webhook_secret_encrypted", "webhook_secret_sealed"]
     secret: str | None = None
     needs_secret = bool(client.webhook_url) and client.webhook_secret_encrypted is None
     if client.webhook_url and (rotate_secret or needs_secret):
         secret = get_randomness().token_bytes(SECRET_BYTES).hex()
-        client.webhook_secret_encrypted = encrypt_secret(secret.encode())
-        fields.append("webhook_secret_encrypted")
+        sealed = seal(secret.encode())
+        client.webhook_secret_encrypted = sealed.legacy
+        client.webhook_secret_sealed = sealed.sealed
+        fields += ["webhook_secret_encrypted", "webhook_secret_sealed"]
     if fields:
         client.save(update_fields=sorted(set(fields)))
         audit.record(
@@ -150,7 +153,7 @@ def webhook_secret(client: Client) -> str | None:
     raw = client.webhook_secret_encrypted
     if not client.webhook_url or raw is None:
         return None
-    return decrypt_secret(bytes(raw)).decode()
+    return open_secret(client.webhook_secret_sealed, raw).decode()
 
 
 def sign(secret: str, timestamp: int, body: bytes) -> str:

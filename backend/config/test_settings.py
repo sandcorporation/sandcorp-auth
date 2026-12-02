@@ -4,6 +4,9 @@ import os
 
 os.environ.setdefault("DJANGO_SECRET_KEY", "test-only-secret-key")
 os.environ.setdefault("SIGNING_KEY_ENCRYPTION_KEY", "dGVzdC1vbmx5LXNpZ25pbmcta2V5LWVuY3J5cHRpb24=")
+# Throwaway sandcorp-kit key bundle (`EncryptedField`, #171).
+os.environ.setdefault("KIT_ENCRYPTION_KEYS", "k1:dGVzdC1vbmx5LWtpdC1lbmNyeXB0LWtleS0zMmJ5dGU")
+os.environ.setdefault("KIT_BLIND_INDEX_KEY", "i1:dGVzdC1vbmx5LWtpdC1ibGluZC1pbmRleC1rZXktMzI")
 os.environ.setdefault("TRUST_X_FORWARDED_FOR", "0")
 os.environ.setdefault("SITE_URL", "https://auth.sandcorp.co.kr")
 # `make db` (docker-compose.yml): local MySQL on 15444.

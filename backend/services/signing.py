@@ -17,7 +17,7 @@ from django.db.models import Q
 from adapters.clock import get_clock
 from adapters.randomness import get_randomness
 from oauth.models import SigningKey
-from services.crypto import decrypt_secret, encrypt_secret
+from services.crypto import open_secret, seal
 
 ALGORITHM = "EdDSA"
 
@@ -73,10 +73,12 @@ def _new_key(now: datetime) -> SigningKey:
     seed = get_randomness().token_bytes(32)
     private_key = Ed25519PrivateKey.from_private_bytes(seed)
     public_raw = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    sealed = seal(seed)
     return SigningKey.objects.create(
         kid=random_token(),
         public_key=b64url(public_raw),
-        private_key_encrypted=encrypt_secret(seed),
+        private_key_encrypted=sealed.legacy,
+        private_key_sealed=sealed.sealed,
         created_at=now,
         active=True,
     )
@@ -108,7 +110,7 @@ def active_signing_key() -> ActiveKey:
     key = SigningKey.objects.filter(active=True).first()
     if key is None:
         raise NoActiveSigningKey("no active signing key; run `manage.py signing_keys create`")
-    seed = decrypt_secret(bytes(key.private_key_encrypted))
+    seed = open_secret(key.private_key_sealed, key.private_key_encrypted)
     return ActiveKey(kid=key.kid, private_key=Ed25519PrivateKey.from_private_bytes(seed))
 
 

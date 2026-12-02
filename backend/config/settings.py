@@ -129,6 +129,17 @@ SIGNING_KEY_ENCRYPTION_KEY = env("SIGNING_KEY_ENCRYPTION_KEY") or (
 )
 if not SIGNING_KEY_ENCRYPTION_KEY:
     raise RuntimeError("SIGNING_KEY_ENCRYPTION_KEY is required when DJANGO_DEBUG is not 1")
+# sandcorp-kit's key bundle for `EncryptedField` (#171): `KIT_ENCRYPTION_KEYS` (`kid:key`, the first
+# key writes) and `KIT_BLIND_INDEX_KEY` (`id:key`; the kit wants it even though no blind index is
+# used). The kit reads both from the environment itself; this only refuses to start without them.
+# Local development (DJANGO_DEBUG=1) gets throwaway keys.
+if not (env("KIT_ENCRYPTION_KEYS") and env("KIT_BLIND_INDEX_KEY")):
+    if not DEBUG:
+        raise RuntimeError(
+            "KIT_ENCRYPTION_KEYS and KIT_BLIND_INDEX_KEY are required when DJANGO_DEBUG is not 1"
+        )
+    os.environ.setdefault("KIT_ENCRYPTION_KEYS", "dev:ZGV2LW9ubHkta2l0LWVuY3J5cHRpb24ta2V5LTMyYnk")
+    os.environ.setdefault("KIT_BLIND_INDEX_KEY", "dev:ZGV2LW9ubHkta2l0LWJsaW5kLWluZGV4LWtleS0zMmI")
 # Access token lifetime; a rotated-out signing key stays in the JWKS this long.
 ACCESS_TOKEN_LIFETIME = timedelta(minutes=10)
 AUTHORIZATION_CODE_LIFETIME = timedelta(minutes=5)

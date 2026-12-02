@@ -14,7 +14,7 @@ from django.db import transaction
 from accounts.models import TotpDevice
 from adapters.clock import get_clock
 from adapters.randomness import get_randomness
-from services.crypto import decrypt_secret, encrypt_secret
+from services.crypto import open_secret, seal
 
 ISSUER = "Sandcorp Auth"
 STEP_SECONDS = 30
@@ -23,8 +23,7 @@ DRIFT_STEPS = 1
 
 
 def _totp(device: TotpDevice) -> pyotp.TOTP:
-    secret = decrypt_secret(bytes(device.secret_encrypted)).decode()
-    return pyotp.TOTP(secret, interval=STEP_SECONDS)
+    return pyotp.TOTP(secret_of(device), interval=STEP_SECONDS)
 
 
 def confirmed_device(user: User) -> TotpDevice | None:
@@ -41,13 +40,17 @@ def enrollment_device(user: User) -> TotpDevice:
     if device is not None:
         return device
     secret = base64.b32encode(get_randomness().token_bytes(20)).decode()
+    sealed = seal(secret.encode())
     return TotpDevice.objects.create(
-        user=user, secret_encrypted=encrypt_secret(secret.encode()), created_at=get_clock().now()
+        user=user,
+        secret_encrypted=sealed.legacy,
+        secret_sealed=sealed.sealed,
+        created_at=get_clock().now(),
     )
 
 
 def secret_of(device: TotpDevice) -> str:
-    return decrypt_secret(bytes(device.secret_encrypted)).decode()
+    return open_secret(device.secret_sealed, device.secret_encrypted).decode()
 
 
 def provisioning_uri(device: TotpDevice) -> str:

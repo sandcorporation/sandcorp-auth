@@ -37,6 +37,8 @@ docker compose -p sandcorp-auth -f docker-compose.prod.yml -f docker-compose.ora
 | `DJANGO_ADMIN_PATH` | 필수(사실상) | Django admin 경로. 생략하면 `admin/` | 추측하기 어려운 값. `python3 -c 'import secrets; print(secrets.token_urlsafe(12))'` |
 | `SITE_URL` | 선택 | 서비스 절대 URL = 토큰 `iss`·메타데이터 `issuer`. 끝 `/` 없이 | `https://auth.sandcorp.co.kr`(기본값과 같음) |
 | `SIGNING_KEY_ENCRYPTION_KEY` | 필수 | DB의 서명 개인 키를 암호화하는 Fernet 키. 없으면 기동 실패. **잃으면 서명 키를 못 푼다**(5절) | `docker run --rm sandcorp-auth-web:latest python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'`(이미지가 아직 없으면 `cryptography`가 깔린 아무 Python) |
+| `KIT_ENCRYPTION_KEYS` | 필수 | sandcorp-kit 키 묶음(`kid:키,kid:키…`, 키는 base64url 32바이트, **첫 키가 쓰기 키**). 서명 개인 키·TOTP 비밀·웹훅 비밀의 봉인 키(#171). 없으면 기동 실패. **잃으면 봉인된 비밀을 못 푼다**(5절) | 형식·만드는 법은 [키트 문서 「암호화」](https://github.com/sandcorporation/sandcorp-kit/blob/django-v0.4.0/spec/modules/privacy.md) |
+| `KIT_BLIND_INDEX_KEY` | 필수 | 키트 블라인드 인덱스 키(`id:키`). 이 앱은 인덱스를 안 쓰지만 키트가 키 묶음을 열 때 요구한다 | 위와 같음 |
 | `SESSION_AGE_SECONDS` | 선택 | 이 서비스의 로그인 세션 수명(초). 로그인 시각부터 세며 활동해도 늘지 않고 브라우저를 닫아도 유지된다 | 기본 `604800`(7일) |
 | `REFRESH_TOKEN_REUSE_GRACE_SECONDS` | 선택 | 리프레시 토큰 회전 뒤 같은 클라이언트의 같은 토큰을 재사용이 아닌 동시 갱신으로 보는 시간(초). 그 안에는 같은 새 토큰을 다시 준다. `0`이면 유예 없음 | 기본 `30` |
 | `TRUST_X_FORWARDED_FOR` | 선택 | 앞에 선 신뢰 프록시 수 N. 호출자 IP를 `X-Forwarded-For` **오른쪽에서 N번째** 값으로 본다(값이 모자라거나 주소가 아니면 `REMOTE_ADDR`). `0`이면 헤더를 무시한다. 요청 제한·감사 로그의 IP가 여기서 나온다. 예전 표기 `true`는 `1`, `false`는 `0` | 프록시 한 단이라 `1`(기본). 직접 노출할 때만 `0` |
@@ -284,6 +286,13 @@ docker exec sandcorp-auth-web-1 python manage.py dumpdata --natural-foreign --in
 
 `.env`는 비밀 보관소(비밀번호 관리자 등)에 통째로 둔다. DB 덤프와 `.env`를 같은 곳에 두지 않는다(덤프 안의 서명 키는 이 키로만 풀린다).
 
+**저장된 비밀의 봉인(#171)**: 서명 개인 키(`oauth.SigningKey`)·TOTP 비밀(`accounts.TotpDevice`)·웹훅 비밀(`oauth.Client`)은 두 열에 있다 — 옛 Fernet 열(`SIGNING_KEY_ENCRYPTION_KEY`)과 새 봉인 열(`…_sealed`, 키트 `EncryptedField`, `KIT_ENCRYPTION_KEYS`). 쓸 때 두 열을 모두 쓰고(바로 앞 릴리스가 새 행을 읽도록), 읽을 때는 봉인 열을 먼저 읽고 없는 행만 Fernet 열을 읽는다. 마이그레이션 `accounts.0009`·`oauth.0017`이 Fernet 열을 읽어 봉인 열을 채우고(이미 채운 행은 건너뜀, Fernet 열·서명 키 `kid`·공개 키·JWKS는 그대로) 열마다 `filled/skipped/failed` 한 줄을 찍으며, 읽지 못하는 값이 있으면 멈춘다(값은 출력하지 않는다). 옛 열과 `SIGNING_KEY_ENCRYPTION_KEY`를 지우는 것은 별도 정리 티켓이다.
+
+- `manage.py secrets status` — **읽기만 한다.** 열마다 채울 행(`to_fill`)·건너뛸 행·읽지 못하는 행(`failed`)과 키 id별 봉인 행 수, 키 묶음이 쓸 수 있는지를 본다. 병합 전에 운영에서 먼저 돌린다(`docker exec -it sandcorp-auth-web-1 python manage.py secrets status`), 하나라도 읽지 못하거나 키가 안 되면 종료 코드 1.
+- `manage.py secrets reseal` — 봉인 안 된 행을 채우고, 옛 키로 봉인된 행을 쓰기 키로 다시 봉인한다. 몇 번 돌려도 같다.
+- **키 회전**: 새 키를 `KIT_ENCRYPTION_KEYS` **맨 앞**에 두고(옛 키는 뒤에 남긴다) web·worker를 다시 띄운 뒤 `secrets reseal`. `secrets status`에서 옛 키 id의 행이 0이 되면 옛 키를 묶음에서 뺀다.
+- **롤백**: 새 열만 더했고 Fernet 열을 계속 쓰므로 이전 이미지로 돌리면 된다(마이그레이션 되돌림 불필요, 이전 이미지는 `KIT_*`가 없어도 돈다).
+
 **`SIGNING_KEY_ENCRYPTION_KEY`를 잃었을 때**: DB의 서명 개인 키를 복호화할 수 없어 토큰 발급이 실패한다. 계정·클라이언트는 그대로이므로 새 키로 서명 키만 다시 만든다.
 
 1. 새 Fernet 키를 만들어 `.env`의 `SIGNING_KEY_ENCRYPTION_KEY`를 바꾸고 web을 다시 띄운다(Jenkins 재실행. 손으로 하려면 `ops/offhost-build.md`의 「이 저장소의 사정」대로 `AUTH_IMAGE`를 줘야 한다).
@@ -323,7 +332,7 @@ cp .env.example .env
 #          DJANGO_CSRF_TRUSTED_ORIGINS=http://127.0.0.1:18093
 #          SITE_URL=http://127.0.0.1:18093
 #          TRUST_X_FORWARDED_FOR=0
-#          SIGNING_KEY_ENCRYPTION_KEY=<새 Fernet 키>, DJANGO_SECRET_KEY·DB_PASSWORD 아무 값(DB_HOST는 무시된다 — 로컬 MySQL로 덮인다)
+#          SIGNING_KEY_ENCRYPTION_KEY=<새 Fernet 키>, KIT_ENCRYPTION_KEYS·KIT_BLIND_INDEX_KEY=<새 키 묶음>, DJANGO_SECRET_KEY·DB_PASSWORD 아무 값(DB_HOST는 무시된다 — 로컬 MySQL로 덮인다)
 #          AUTHLIB_INSECURE_TRANSPORT=1   ← 로컬 확인 때만(http로 /authorize·/token을 받게 한다). 운영 .env에는 절대 넣지 않는다
 make prod-local                      # = COMPOSE_PROJECT_NAME=sandcorp-auth-local COMPOSE_FILE=docker-compose.prod.yml:docker-compose.prod-local.yml bash deploy/deploy.sh (로컬 MySQL 포함)
 X="docker compose -p sandcorp-auth-local -f docker-compose.prod.yml exec web python manage.py"
