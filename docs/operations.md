@@ -36,7 +36,7 @@ docker compose -p sandcorp-auth -f docker-compose.prod.yml -f docker-compose.ora
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | 필수 | 폼 POST(로그인·동의·admin)를 받는 origin | `https://auth.sandcorp.co.kr` |
 | `DJANGO_ADMIN_PATH` | 필수(사실상) | Django admin 경로. 생략하면 `admin/` | 추측하기 어려운 값. `python3 -c 'import secrets; print(secrets.token_urlsafe(12))'` |
 | `SITE_URL` | 선택 | 서비스 절대 URL = 토큰 `iss`·메타데이터 `issuer`. 끝 `/` 없이 | `https://auth.sandcorp.co.kr`(기본값과 같음) |
-| `SIGNING_KEY_ENCRYPTION_KEY` | 필수 | DB의 서명 개인 키를 암호화하는 Fernet 키. 없으면 기동 실패. **잃으면 서명 키를 못 푼다**(5절) | `docker run --rm sandcorp-auth-web:latest python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'`(이미지가 아직 없으면 `cryptography`가 깔린 아무 Python) |
+| `SIGNING_KEY_ENCRYPTION_KEY` | 쓰지 않음 | (#186) 옛 Fernet 키. 운영에서는 필요 없고 `.env`에서 뺀다. 봉인되지 않은 옛 DB를 처음 migrate할 때만 채우기 마이그레이션이 읽는다 | — |
 | `KIT_ENCRYPTION_KEYS` | 필수 | sandcorp-kit 키 묶음(`kid:키,kid:키…`, 키는 base64url 32바이트, **첫 키가 쓰기 키**). 서명 개인 키·TOTP 비밀·웹훅 비밀의 봉인 키(#171). 없으면 기동 실패. **잃으면 봉인된 비밀을 못 푼다**(5절) | 형식·만드는 법은 [키트 문서 「암호화」](https://github.com/sandcorporation/sandcorp-kit/blob/django-v0.4.0/spec/modules/privacy.md) |
 | `KIT_BLIND_INDEX_KEY` | 필수 | 키트 블라인드 인덱스 키(`id:키`). 이 앱은 인덱스를 안 쓰지만 키트가 키 묶음을 열 때 요구한다 | 위와 같음 |
 | `SESSION_AGE_SECONDS` | 선택 | 이 서비스의 로그인 세션 수명(초). 로그인 시각부터 세며 활동해도 늘지 않고 브라우저를 닫아도 유지된다 | 기본 `604800`(7일) |
@@ -62,7 +62,7 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 
 ## 2. 첫 배포
 
-1. **`.env` 준비** — oracle 호스트에서 `.env.example`을 `/var/jenkins_home/workspace/sandcorp-auth/.env`로 복사해 1절대로 채운다(Jenkins 체크아웃은 추적하지 않는 파일을 지우지 않는다). `SIGNING_KEY_ENCRYPTION_KEY`와 `.env` 전체는 바로 5절의 백업 자리에도 둔다.
+1. **`.env` 준비** — oracle 호스트에서 `.env.example`을 `/var/jenkins_home/workspace/sandcorp-auth/.env`로 복사해 1절대로 채운다(Jenkins 체크아웃은 추적하지 않는 파일을 지우지 않는다). `KIT_ENCRYPTION_KEYS`와 `.env` 전체는 바로 5절의 백업 자리에도 둔다.
 2. **NPMplus 프록시 호스트** — 4절대로 만든다(Let's Encrypt).
 3. **배포** — main에 병합하면 Actions가 production을 승격하고 Jenkins가 `deploy/deploy.sh`를 돈다. 마이그레이션도 여기서 된다(자원·스코프 시드 포함: `https://sandcorp.co.kr/mcp`의 `admin`·`login`, `https://news.sandcorp.co.kr/mcp`의 `admin`·`editor`·`login`). 콘솔 끝에 `{"status": "ok", "db": "ok", …}`가 나오면 된 것이다.
 4. **서명 키 만들기**
@@ -149,7 +149,7 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 | 대표 이메일·이름(OIDC) | `manage owner set-email --email <주소>` · `manage owner set-name --name <이름>` | ID 토큰·userinfo의 `email`(+`email_verified`)·`name`. 비우면 클레임이 빠진다. oauth2-proxy는 email이 없으면 로그인을 막으므로 forward auth 전에 넣는다 |
 | 자원·스코프 추가 | admin → 자원(`/<admin>/oauth/resource/`) | 스코프는 자원 변경 화면 아래 인라인 |
 | 약관 새 버전 등록 | `manage terms add --kind terms|privacy --doc-version <이름> --effective YYYY-MM-DD --url <공개 주소>` 또는 admin → 약관 문서(`/<admin>/accounts/termsdocument/`) 「추가」 | 시행일이 되면 그 버전이 현재 버전이 되고, 아직 동의하지 않은 일반 사용자는 다음 로그인·`/authorize`에서 동의 화면을 본다(그 전까지 `/token`·리프레시도 `invalid_grant`). 등록한 버전은 고치거나 지울 수 없다. 감사 `terms.registered`. 10절 |
-| 웹훅 등록·비밀 재발급 | `manage clients webhook --client-id=<id> --url https://…`(처음이면 비밀도 발급) / `--rotate-secret` / `--remove`, 또는 admin 클라이언트 변경 화면 「웹훅 URL」·「웹훅 비밀 재발급」 | 탈퇴한 일반 사용자를 알리는 `user.deleted`를 받을 주소. 비밀은 한 번만 출력된다(DB엔 Fernet 암호문). 감사 `client.webhook_changed`. 11절 |
+| 웹훅 등록·비밀 재발급 | `manage clients webhook --client-id=<id> --url https://…`(처음이면 비밀도 발급) / `--rotate-secret` / `--remove`, 또는 admin 클라이언트 변경 화면 「웹훅 URL」·「웹훅 비밀 재발급」 | 탈퇴한 일반 사용자를 알리는 `user.deleted`를 받을 주소. 비밀은 한 번만 출력된다(DB엔 봉인된 값). 감사 `client.webhook_changed`. 11절 |
 | 웹훅 전송·대기열 보기 | `manage webhooks deliver` / `manage webhooks list` / `manage webhooks rollback-export [--include-dead] [--dry-run]` | cron 5분마다(11절). 새 전송은 키트 Outbox(`auth.webhook`)이고 `deliver`가 옛 표 한 번 + 워커 한 바퀴를 돈다. `list`는 아직 못 보낸 것(옛 표 `legacy`·Outbox `outbox`)과 포기한 것(`gave_up`·`dead`·`unknown`)을 보인다. `rollback-export`는 코드를 되돌릴 때만(11절) |
 | 보유 기간 정리 | `manage members purge [--dry-run]` | cron 하루 한 번(11절). 탈퇴 30일 지난 계정의 개인정보, 1년 지난 감사 기록, 30일 지난 끝난 웹훅 전송(옛 표·Outbox), 하루 넘게 쉰 요청 제한 카운터를 지운다(ADR 0004) |
 | 일반 사용자 계정을 대표에 합치기 | `manage members merge --from <m_…> --into <대표 username> [--dry-run]` | 대장 몫. 소셜 로그인·앱 동의를 대표로 옮기고, 리프레시 토큰·세션을 끊고, `user.merged`를 보낸 뒤 계정을 지운다. 감사 `member.merged`. 11절 |
@@ -276,7 +276,7 @@ sandcorp-auth는 OpenID Connect 제공자이기도 하다(discovery `/.well-know
 | 무엇 | 어디 | 잃으면 |
 | --- | --- | --- |
 | MySQL | OCI HeatWave의 `sandcorp_auth` 데이터베이스 | 계정·TOTP·클라이언트·동의·리프레시 토큰·서명 키·감사 로그가 다 사라진다 |
-| `.env` | `/var/jenkins_home/workspace/sandcorp-auth/.env` | 특히 `SIGNING_KEY_ENCRYPTION_KEY` — 아래 |
+| `.env` | `/var/jenkins_home/workspace/sandcorp-auth/.env` | 특히 `KIT_ENCRYPTION_KEYS` — 아래 |
 
 DB 백업은 HeatWave 관리형 자동 백업(OCI 콘솔의 DB 시스템 → 백업)에 맡긴다. 손으로 한 벌 더 뜨려면(oracle 호스트, 결과 파일은 호스트 밖에 보관) Django 덤프를 쓴다 — 서명 키(BLOB)도 base64로 들어간다:
 
@@ -288,21 +288,22 @@ docker exec sandcorp-auth-web-1 python manage.py dumpdata --natural-foreign --in
 
 `.env`는 비밀 보관소(비밀번호 관리자 등)에 통째로 둔다. DB 덤프와 `.env`를 같은 곳에 두지 않는다(덤프 안의 서명 키는 이 키로만 풀린다).
 
-**저장된 비밀의 봉인(#171, #186 단계 1)**: 서명 개인 키(`oauth.SigningKey`)·TOTP 비밀(`accounts.TotpDevice`)·웹훅 비밀(`oauth.Client`)은 봉인 열(`…_sealed`, 키트 `EncryptedField`, 키 묶음 `KIT_ENCRYPTION_KEYS`) 하나에만 쓰고 읽는다. 봉인 열은 행을 읽을 때 풀지 않는다(키 묶음이 틀려도 JWKS·클라이언트 조회·로그인 화면은 멈추지 않고, 비밀 자체가 필요한 서명·TOTP 검사·웹훅 서명만 실패한다 — 틀린 것은 `secrets status`가 알린다). 옛 Fernet 열(`private_key_encrypted`·`secret_encrypted`·`webhook_secret_encrypted`)은 #186 단계 1에서 **모델에서 빠졌다** — DB 열은 남아 있고(nullable, 값은 그대로) 다음 릴리스(단계 2)가 지운다. `SIGNING_KEY_ENCRYPTION_KEY`는 단계 1에서는 아직 필수(채우기 마이그레이션 `accounts.0009`·`oauth.0017`이 옛 열을 읽는다 — 이미 봉인된 운영 DB에서는 채울 행이 없다)이고 단계 2에서 뺀다.
+**저장된 비밀의 봉인(#171, #186)**: 서명 개인 키(`oauth.SigningKey`)·TOTP 비밀(`accounts.TotpDevice`)·웹훅 비밀(`oauth.Client`)은 봉인 열(`…_sealed`, 키트 `EncryptedField`, 키 묶음 `KIT_ENCRYPTION_KEYS`) 하나에만 쓰고 읽는다. 봉인 열은 행을 읽을 때 풀지 않는다(키 묶음이 틀려도 JWKS·클라이언트 조회·로그인 화면은 멈추지 않고, 비밀 자체가 필요한 서명·TOTP 검사·웹훅 서명만 실패한다 — 틀린 것은 `secrets status`가 알린다). 옛 Fernet 열(`private_key_encrypted`·`secret_encrypted`·`webhook_secret_encrypted`)과 `SIGNING_KEY_ENCRYPTION_KEY`는 #186 단계 2(`accounts.0011`·`oauth.0019`)로 **없어졌다**. 봉인 열은 서명 키·TOTP는 NOT NULL, 웹훅은 NULL 허용(웹훅이 없는 클라이언트)이다. 그 마이그레이션은 봉인 열이 빈 행이 하나라도 있으면(옛 열에만 비밀이 있다는 뜻) 아무것도 바꾸기 전에 멈춘다. **옛 열은 비어 있지 않아도 지운다 — 되돌리려면 덤프 복원뿐이다**(되돌리면 빈 열만 다시 생긴다). 옛 키 `SIGNING_KEY_ENCRYPTION_KEY`는 봉인된 적 없는 옛 DB를 처음 migrate할 때(`accounts.0009`·`oauth.0017`)만 읽히고 운영에는 필요 없다 — `.env`에서 빼도 된다.
 
 - **배포 전**: 운영 `.env`(web·worker)에 `KIT_ENCRYPTION_KEYS`·`KIT_BLIND_INDEX_KEY`가 있어야 한다(없으면 기동 실패). 병합 전에 DB 덤프를 받는다.
-- **배포 뒤**: `docker exec -it sandcorp-auth-web-1 python manage.py secrets status` — **읽기만 한다.** 열마다 봉인된 행(`rows`)·비밀이 있어야 하는데 비어 있는 행(`empty`)·열 수 없는 행(`unopenable`)·옛 키로 봉인된 행(`stale_key`)과 키 id별 행 수를 본다. 비었거나 열 수 없는 행이 있으면 종료 코드 1.
+- **배포 뒤**: `docker exec -it sandcorp-auth-web-1 python manage.py secrets status` — **읽기만 한다.** 열마다 봉인된 행(`rows`)·비밀이 있어야 하는데 비어 있는 행(`empty`)·열 수 없는 행(`unopenable`)·옛 키로 봉인된 행(`stale_key`)과 키 id별 행 수를 본다. 비었거나 열 수 없는 행이 있으면 종료 코드 1이다. 은퇴한 서명 키 행이 못 열리는 것은 `retired_unopenable`로 따로 세고 종료 코드에 넣지 않는다(은퇴한 키의 개인 키는 아무도 읽지 않는다).
 - `manage.py secrets reseal` — 옛 키로 봉인된 행을 현재 쓰기 키로 다시 봉인한다(키 회전). 열 수 없는 행은 다른 사본이 없어 세기만 한다(종료 코드 1). 몇 번 돌려도 같다.
 - **키 회전**: 새 키를 `KIT_ENCRYPTION_KEYS` **맨 앞**에 두고(옛 키는 뒤에 남긴다) web·worker를 다시 띄운 뒤 `secrets reseal`. `secrets status`에서 옛 키 id의 행이 0이 되면 옛 키를 묶음에서 뺀다. **경고**: 아직 쓰이는 키 id를 빼거나 값을 잘못 넣으면 그 비밀은 열 수 없다(서명 키라면 토큰 발급이 멈춘다) — `secrets status`에서 그 키 id가 0일 때만 뺀다.
-- **롤백(단계 1)**: 이전 이미지(#188, 두 열을 쓴다)로 돌려도 옛 열의 값이 그대로라 배포 이전부터 있던 행은 읽힌다. 마이그레이션 되돌림은 필요 없다. 단계 1 이미지는 **봉인 열만** 바꾸므로, 그 동안 아래를 했다면 옛 열이 비었거나 이전 값이라 이전 이미지가 틀리게 동작한다. 그래서 단계 1이 도는 동안은 `signing_keys rotate`·`owner reset-totp`(TOTP 재등록)·`clients webhook`(admin의 웹훅 설정·회전 포함)을 하지 않는다.
-  - **새 행**(서명 키 회전, TOTP 재등록, 웹훅을 처음 설정): 옛 열이 비어 있다. 서명 키는 토큰 발급 오류, TOTP는 로그인 오류다. 되돌린 뒤 이전 이미지에서 `signing_keys rotate`·`owner reset-totp`(다음 로그인에 다시 등록)를 한 번 더 한다(그 이미지가 두 열을 모두 쓴다).
-  - **웹훅 비밀을 바꾼 기존 클라이언트**(`--rotate-secret`, 또는 `--remove` 뒤 다시 `--url`): 옛 열에 **이전 비밀이 그대로 남아** 이전 이미지가 이전 비밀로 조용히 서명하고, 받는 쪽은 새 비밀이라 서명 검증이 실패한다(`user.deleted`·`user.merged`가 재시도 끝에 dead). 같은 `--url` 명령은 비밀을 새로 만들지 않아 고쳐지지 않는다. 되돌린 뒤 이전 이미지에서 `clients webhook --client-id=<id> --rotate-secret`을 하고 새 비밀을 사이트에 다시 전달한다. **그 전에는 이전 이미지의 `secrets reseal`을 돌지 않는다**(봉인 열의 새 비밀을 옛 열의 이전 비밀로 덮는다).
+- **롤백**: 마이그레이션을 되돌려도 지워진 옛 열의 값은 돌아오지 않는다(빈 열만 다시 생긴다). 이미지는 단계 1 판(`75b1ed9`, 옛 열을 모델에서 뺀 판)까지는 돌릴 수 있고(그 모델은 옛 열을 읽지 않는다), 그 이전(#188)으로는 병합 전 DB 덤프 복원뿐이다.
 
-**`SIGNING_KEY_ENCRYPTION_KEY`를 잃었을 때**: (#186 단계 1부터) 운영 중에는 영향이 없다 — 서명 키·TOTP·웹훅 비밀은 `KIT_ENCRYPTION_KEYS`의 봉인 열이고, 이 키는 옛 열을 읽는 채우기 마이그레이션(봉인 안 된 행이 있을 때만)에만 쓰인다. 서명 키를 회전하지 않는다. 아래 절차는 **`KIT_ENCRYPTION_KEYS`를 잃어** 봉인된 서명 개인 키를 열 수 없을 때의 것이다(단계 2에서 이 기준으로 다시 쓴다). 계정·클라이언트는 그대로이므로 새 키로 서명 키만 다시 만든다.
+**`KIT_ENCRYPTION_KEYS`를 잃었을 때**: 봉인된 서명 개인 키·TOTP 비밀·웹훅 비밀을 열 수 없다(`secrets status`가 `unopenable`로 센다). 서명 키는 토큰 발급이 실패하고 TOTP는 로그인이, 웹훅은 서명이 실패한다. JWKS(공개 키)·계정·클라이언트·동의·리프레시 토큰은 그대로이므로 새 키 묶음으로 비밀만 다시 만든다.
 
 1. 새 키 묶음을 만들어 `.env`의 `KIT_ENCRYPTION_KEYS`를 바꾸고 web·worker를 다시 띄운다(Jenkins 재실행. 손으로 하려면 `ops/offhost-build.md`의 「이 저장소의 사정」대로 `AUTH_IMAGE`를 줘야 한다).
-2. `manage signing_keys rotate` — 새 활성 키가 생기고 옛 키는 은퇴한다. 옛 키로 서명된 토큰은 어차피 검증할 수 없게 된 것이니 기다릴 것은 없다.
-3. 사이트는 모르는 `kid`를 만나면 JWKS를 다시 받으므로 따로 할 일은 없다. 이미 나간 액세스 토큰은 무효가 되고, 리프레시 토큰(DB 저장, 서명과 무관)은 그대로 쓸 수 있다.
+2. `manage signing_keys rotate` — 새 활성 키(새 묶음으로 봉인)가 생기고 잃은 키로 봉인된 옛 키는 은퇴한다. 은퇴한 키는 유예 시간(액세스 토큰 수명) 동안 JWKS에 공개 키가 남으므로 이미 나간 액세스 토큰은 만료까지 검증된다. 리프레시 토큰(DB 저장, 서명과 무관)은 그대로 쓸 수 있다. 사이트는 모르는 `kid`를 만나면 JWKS를 다시 받으므로 따로 할 일은 없다.
+3. TOTP: `manage owner reset-totp`로 장치를 지우고 다음 로그인에 다시 등록한다. 웹훅: 클라이언트마다 `manage clients webhook --client-id=<id> --rotate-secret`으로 새 비밀을 만들어 사이트에 다시 전달한다.
+4. `secrets status`로 확인한다. **은퇴한 옛 서명 키 행은 비밀을 열 수 없는 채로 남는다 — 지우지 않는다.** 이 행은 `retired_unopenable`로 따로 세고 종료 코드에 넣지 않는다(개인 키는 아무도 읽지 않고 JWKS는 공개 키만 쓴다). 서명 키 열의 `retired_unopenable`이 은퇴한 키 수와 같고 `unopenable`·`empty`가 0이며 종료 코드가 0이면 끝이다. TOTP·웹훅 열에 `unopenable`이 남으면 3단계가 덜 된 것이고, **활성 서명 키**의 `unopenable`은 2단계를 안 했다는 뜻이다.
+
+**마이그레이션 `oauth.0019`·`accounts.0011`이 중간에 멈췄을 때**(배포 시간 초과·연결 끊김): MySQL은 DDL 문장을 하나씩 확정하므로 일부 열만 지워진 채 `django_migrations`에 기록되지 않을 수 있다. 두 마이그레이션은 열이 남아 있을 때만 지우므로 **같은 배포를 다시 돌리면 이어서 끝난다**(손으로 고칠 것 없음). 점검(봉인 열이 빈 행이 있으면 멈춤)에 걸렸다면 오류 메시지의 `empty` 행부터 처리한다 — 서명 키는 `signing_keys rotate`, TOTP는 `owner reset-totp`, 웹훅은 `clients webhook --client-id=<id> --rotate-secret`(또는 `--remove`)을 **돌고 있는 이전 판에서** 한 뒤 다시 배포한다. 값이 옛 열에만 있다면 병합 전 덤프에서 되살린다.
 
 ## 6. 클라이언트가 붙는 흐름과 문제 볼 곳
 
@@ -337,7 +338,7 @@ cp .env.example .env
 #          DJANGO_CSRF_TRUSTED_ORIGINS=http://127.0.0.1:18093
 #          SITE_URL=http://127.0.0.1:18093
 #          TRUST_X_FORWARDED_FOR=0
-#          SIGNING_KEY_ENCRYPTION_KEY=<새 Fernet 키>, KIT_ENCRYPTION_KEYS·KIT_BLIND_INDEX_KEY=<새 키 묶음>, DJANGO_SECRET_KEY·DB_PASSWORD 아무 값(DB_HOST는 무시된다 — 로컬 MySQL로 덮인다)
+#          KIT_ENCRYPTION_KEYS·KIT_BLIND_INDEX_KEY=<새 키 묶음>, DJANGO_SECRET_KEY·DB_PASSWORD 아무 값(DB_HOST는 무시된다 — 로컬 MySQL로 덮인다)
 #          AUTHLIB_INSECURE_TRANSPORT=1   ← 로컬 확인 때만(http로 /authorize·/token을 받게 한다). 운영 .env에는 절대 넣지 않는다
 make prod-local                      # = COMPOSE_PROJECT_NAME=sandcorp-auth-local COMPOSE_FILE=docker-compose.prod.yml:docker-compose.prod-local.yml bash deploy/deploy.sh (로컬 MySQL 포함)
 X="docker compose -p sandcorp-auth-local -f docker-compose.prod.yml exec web python manage.py"
@@ -460,7 +461,7 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 3. `clients list`의 마지막 열이 `webhook=<주소>`인지 본다.
 4. 비밀이 샜으면 `--rotate-secret`(옛 비밀 즉시 무효), 웹훅을 끄려면 `--remove`.
 
-웹훅은 그 사용자가 **한 번이라도 동의한** 클라이언트에만 간다. `SIGNING_KEY_ENCRYPTION_KEY`를 바꾸면 웹훅 비밀도 모두 다시 발급해야 한다(복호화할 수 없게 된다).
+웹훅은 그 사용자가 **한 번이라도 동의한** 클라이언트에만 간다. `KIT_ENCRYPTION_KEYS`에서 아직 쓰이는 키를 빼면 웹훅 비밀을 열 수 없어 모두 다시 발급해야 한다(`secrets status`로 먼저 확인).
 
 ### 계정 합치기(#100)
 

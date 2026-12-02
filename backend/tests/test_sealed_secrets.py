@@ -1,9 +1,10 @@
 """Stored secrets under sandcorp-kit's `EncryptedField` (#171, #186).
 
 The three secret columns (signing private key, TOTP secret, webhook secret) are written and read
-sealed only. The old Fernet columns are gone from the models (they stay in the database, nullable,
-until the next release drops them); the data migrations still fill the sealed column from them on
-a database that has Fernet-only rows.
+sealed only. The old Fernet columns are gone from the models and from the database; the data
+migrations that sealed them (`accounts.0009`, `oauth.0017`) still fill the sealed column from them
+on a database that has Fernet-only rows, and the migrations that drop them refuse to run over a
+row with no sealed value.
 """
 
 import importlib
@@ -15,7 +16,6 @@ from typing import Any
 import pytest
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.exceptions import FieldDoesNotExist
 from django.core.management import CommandError, call_command
@@ -31,7 +31,13 @@ from oauth.models import Client, SigningKey
 from services import totp, webhooks
 from services.confidential_clients import create_confidential_client
 from services.crypto import pack, unpack
-from services.signing import active_signing_key, b64url, create_signing_key, list_signing_keys
+from services.signing import (
+    active_signing_key,
+    b64url,
+    create_signing_key,
+    list_signing_keys,
+    rotate_signing_key,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -44,6 +50,12 @@ BEFORE_SEALING = [
     ("accounts", "0008_sealed_secret_columns"),
 ]
 SEALED = [("oauth", "0017_seal_secrets"), ("accounts", "0009_seal_totp_secret")]
+# What the release before this one (#189) had: Fernet columns out of the models, still in the DB.
+PREVIOUS = [
+    ("oauth", "0018_secret_fernet_columns_unmodeled"),
+    ("accounts", "0010_totp_secret_fernet_column_unmodeled"),
+]
+FERNET_KEY = "dGVzdC1vbmx5LXNpZ25pbmcta2V5LWVuY3J5cHRpb24="  # throwaway; only the old migrations
 
 
 def stored(model: type, pk: int, column: str) -> str:
@@ -55,9 +67,16 @@ def stored(model: type, pk: int, column: str) -> str:
     return value.decode() if isinstance(value, bytes) else str(value)
 
 
+@pytest.fixture(autouse=True)
+def fernet_key(settings: Any) -> None:
+    """The app needs no Fernet key; only the old data migrations read one, and only these tests
+    run them."""
+    settings.SIGNING_KEY_ENCRYPTION_KEY = FERNET_KEY
+
+
 def fernet(raw: bytes) -> bytes:
     """What the Fernet column held (the migrations still read it)."""
-    return Fernet(settings.SIGNING_KEY_ENCRYPTION_KEY).encrypt(raw)
+    return Fernet(FERNET_KEY).encrypt(raw)
 
 
 def historical(targets: list[tuple[str, str]]) -> Any:
@@ -87,33 +106,44 @@ def test_the_models_no_longer_have_the_fernet_columns() -> None:
             model._meta.get_field(name)
 
 
-def test_the_fernet_columns_are_nullable_so_a_new_row_needs_no_value() -> None:
-    """A release that still knows the column (a roll-over) inserts it; this one never does."""
+def test_the_fernet_columns_are_gone_from_the_database() -> None:
     with connection.cursor() as cursor:
         for table, column in [
             ("oauth_signingkey", "private_key_encrypted"),
             ("accounts_totpdevice", "secret_encrypted"),
             ("oauth_client", "webhook_secret_encrypted"),
         ]:
-            columns = connection.introspection.get_table_description(cursor, table)
-            assert next(c for c in columns if c.name == column).null_ok, column
+            names = [c.name for c in connection.introspection.get_table_description(cursor, table)]
+            assert column not in names, column
+
+
+def test_a_secret_that_must_exist_cannot_be_stored_empty() -> None:
+    """The sealed columns of the signing key and the TOTP secret are NOT NULL; the webhook's stays
+    nullable (a client without a webhook has no secret)."""
+    with connection.cursor() as cursor:
+        for table, column, nullable in [
+            ("oauth_signingkey", "private_key_sealed", False),
+            ("accounts_totpdevice", "secret_sealed", False),
+            ("oauth_client", "webhook_secret_sealed", True),
+        ]:
+            described = connection.introspection.get_table_description(cursor, table)
+            assert bool(next(c for c in described if c.name == column).null_ok) is nullable, column
 
 
 def test_a_row_the_previous_release_writes_is_inserted_and_read() -> None:
-    """The release before this one writes both columns (its models still have the Fernet one);
-    it keeps inserting and saving rows during a roll-over, and this release reads them."""
-    apps = historical(SEALED)
+    """The release before this one (its models have no Fernet column) keeps inserting and saving
+    rows during a roll-over, and this release reads them."""
+    apps = historical(PREVIOUS)
     public = Ed25519PrivateKey.from_private_bytes(SEED).public_key().public_bytes_raw()
     row = apps.get_model("oauth", "SigningKey").objects.create(
         kid="previous-release",
         public_key=b64url(public),
-        private_key_encrypted=fernet(SEED),
         private_key_sealed=pack(SEED),
         created_at="2026-01-01T00:00:00Z",
         active=True,
     )
     row.created_at = "2026-01-02T00:00:00Z"
-    row.save()  # a whole-row save, Fernet column included
+    row.save()  # a whole-row save
 
     assert active_signing_key().private_key.private_bytes_raw() == SEED
 
@@ -164,57 +194,25 @@ def test_a_sealed_value_does_not_open_in_another_column() -> None:
         kit_crypto.unseal(sealed_text, "accounts.totpdevice.secret_sealed")
 
 
-def test_a_row_without_a_sealed_value_has_no_secret_to_read() -> None:
-    key = create_signing_key()
-    SigningKey.objects.filter(pk=key.pk).update(private_key_sealed=None)
+def test_a_webhook_without_a_sealed_secret_has_none_to_read() -> None:
+    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
+    Client.objects.filter(pk=site.pk).update(webhook_url="https://site.example/hook")
+    site.refresh_from_db()
 
-    with pytest.raises(ValueError, match="empty"):
-        active_signing_key()
-
-
-def test_the_data_migration_fills_prints_counts_and_fails_without_keys(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    migration = importlib.import_module("oauth.migrations.0017_seal_secrets")
-    apps = historical(SEALED)
-    fernet_signing_key(apps)
-
-    monkeypatch.setenv("KIT_ENCRYPTION_KEYS", "")
-    with pytest.raises(secret_backfill.KitKeysUnusable):
-        migration.seal(apps, connection.schema_editor)
-    assert SigningKey.objects.filter(private_key_sealed__isnull=False).count() == 0
-
-    monkeypatch.setenv("KIT_ENCRYPTION_KEYS", FIRST_KEY)
-    migration.seal(apps, connection.schema_editor)
-    out = capsys.readouterr().out
-    assert "oauth.SigningKey.private_key_encrypted: filled=1 skipped=0 failed=0" in out
-    assert "oauth.Client.webhook_secret_encrypted: filled=0 skipped=0 failed=0" in out
-    assert active_signing_key().private_key.private_bytes_raw() == SEED
-    migration.seal(apps, connection.schema_editor)  # a second run finds nothing
-    assert "private_key_encrypted: filled=0 skipped=1 failed=0" in capsys.readouterr().out
+    assert site.webhook_secret_sealed is None and webhooks.webhook_secret(site) is None
 
 
-def test_the_data_migration_stops_on_an_unreadable_value(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    migration = importlib.import_module("oauth.migrations.0017_seal_secrets")
-    apps = historical(SEALED)
-    fernet_signing_key(apps, token=b"garbage-SECRETMARK")
-
-    with pytest.raises(secret_backfill.BackfillFailed) as raised:
-        migration.seal(apps, connection.schema_editor)
-
-    assert "failed=1" in capsys.readouterr().out
-    assert "SECRETMARK" not in str(raised.value)
+def _migrate(targets: list[tuple[str, str]]) -> Any:
+    executor = MigrationExecutor(connection)
+    executor.migrate(targets)
+    return executor.loader.project_state(targets).apps
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_the_migration_chain_seals_fernet_rows_and_leaves_kid_and_jwks_alone(
     client: HttpClient, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    executor = MigrationExecutor(connection)
-    executor.migrate(BEFORE_SEALING)
-    apps = executor.loader.project_state(BEFORE_SEALING).apps
+    apps = _migrate(BEFORE_SEALING)
     fernet_signing_key(apps)
     owner = User.objects.create(username="owner-chain")
     totp_secret = "JBSWY3DPEHPK3PXP"
@@ -226,16 +224,14 @@ def test_the_migration_chain_seals_fernet_rows_and_leaves_kid_and_jwks_alone(
         webhook_url="https://site.example/hook", webhook_secret_encrypted=fernet(b"hook-secret")
     )
 
-    MigrationExecutor(connection).migrate(SEALED)
+    _migrate(SEALED)
     printed = capsys.readouterr().out
     assert "accounts.TotpDevice.secret_encrypted: filled=1 skipped=0 failed=0" in printed
     assert "oauth.SigningKey.private_key_encrypted: filled=1 skipped=0 failed=0" in printed
     assert "oauth.Client.webhook_secret_encrypted: filled=1" in printed
     jwks_before = client.get("/.well-known/jwks.json").content
 
-    call_command(
-        "migrate", verbosity=0
-    )  # the rest of the chain: the Fernet columns leave the models
+    call_command("migrate", verbosity=0)  # the rest: Fernet columns out, sealed ones NOT NULL
 
     assert client.get("/.well-known/jwks.json").content == jwks_before  # byte for byte
     assert [row.kid for row in list_signing_keys()] == ["fernet-kid"]
@@ -245,6 +241,140 @@ def test_the_migration_chain_seals_fernet_rows_and_leaves_kid_and_jwks_alone(
     assert webhooks.webhook_secret(site) == "hook-secret"
     assert active_signing_key().private_key.private_bytes_raw() == SEED
     assert stored(TotpDevice, device.pk, "secret_sealed").startswith("enc1:k1:")
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_the_data_migration_fails_without_keys_or_on_an_unreadable_value_with_counts_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    migration = importlib.import_module("oauth.migrations.0017_seal_secrets")
+    apps = _migrate(SEALED)  # the Fernet columns are back, the sealed ones nullable
+    try:
+        fernet_signing_key(apps)
+        monkeypatch.setenv("KIT_ENCRYPTION_KEYS", "")
+        with pytest.raises(secret_backfill.KitKeysUnusable):
+            migration.seal(apps, connection.schema_editor)
+        monkeypatch.setenv("KIT_ENCRYPTION_KEYS", FIRST_KEY)
+        apps.get_model("oauth", "SigningKey").objects.all().delete()
+
+        fernet_signing_key(apps, token=b"garbage-SECRETMARK")
+        with pytest.raises(secret_backfill.BackfillFailed) as raised:
+            migration.seal(apps, connection.schema_editor)
+        assert "failed=1" in capsys.readouterr().out
+        assert "SECRETMARK" not in str(raised.value)
+        apps.get_model("oauth", "SigningKey").objects.all().delete()
+
+        fernet_signing_key(apps)
+        migration.seal(apps, connection.schema_editor)
+        assert "private_key_encrypted: filled=1 skipped=0 failed=0" in capsys.readouterr().out
+        migration.seal(apps, connection.schema_editor)  # a second run finds nothing
+        assert "private_key_encrypted: filled=0 skipped=1 failed=0" in capsys.readouterr().out
+    finally:
+        call_command("migrate", verbosity=0)
+    assert active_signing_key().private_key.private_bytes_raw() == SEED
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_the_drop_migrations_stop_at_a_row_that_has_no_sealed_value() -> None:
+    """The Fernet columns hold the only copy of a secret that was never sealed — dropping them
+    would lose it, so the migration that drops them stops instead."""
+    apps = _migrate(SEALED)
+    fernet_signing_key(apps)  # sealed column left empty
+    owner = User.objects.create(username="owner-drop")
+    apps.get_model("accounts", "TotpDevice").objects.create(
+        user_id=owner.pk, secret_encrypted=fernet(b"JBSWY3DPEHPK3PXP"), created_at=NOW
+    )
+    try:
+        with pytest.raises(RuntimeError, match="no sealed value") as raised:
+            MigrationExecutor(connection).migrate([("oauth", "0019_drop_secret_fernet_columns")])
+        assert "oauth_signingkey" in str(raised.value) or "SigningKey" in str(raised.value)
+        with pytest.raises(RuntimeError, match="no sealed value"):
+            MigrationExecutor(connection).migrate(
+                [("accounts", "0011_drop_totp_secret_fernet_column")]
+            )
+        with connection.cursor() as cursor:
+            names = [
+                c.name
+                for c in connection.introspection.get_table_description(cursor, "oauth_signingkey")
+            ]
+        assert "private_key_encrypted" in names  # nothing was dropped
+    finally:
+        apps.get_model("oauth", "SigningKey").objects.all().delete()
+        apps.get_model("accounts", "TotpDevice").objects.all().delete()
+        call_command("migrate", verbosity=0)
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_the_drop_migration_checks_the_webhook_secret_of_a_client_that_has_a_webhook() -> None:
+    """A client with a URL and no sealed secret stops the migration; a client without a webhook
+    (empty sealed column, the usual case) does not."""
+    _migrate(SEALED)
+    create_confidential_client("plain", ["https://plain.example/cb"], actor="test")  # no webhook
+    hooked = create_confidential_client("hooked", ["https://hooked.example/cb"], actor="t").client
+    Client.objects.filter(pk=hooked.pk).update(webhook_url="https://hooked.example/hook")
+    try:
+        with pytest.raises(RuntimeError, match="webhook URL and no sealed webhook secret"):
+            MigrationExecutor(connection).migrate([("oauth", "0019_drop_secret_fernet_columns")])
+        assert "webhook_secret_encrypted" in _columns("oauth_client")  # nothing was dropped
+
+        Client.objects.filter(pk=hooked.pk).update(webhook_url="")  # now only the plain kind left
+        MigrationExecutor(connection).migrate([("oauth", "0019_drop_secret_fernet_columns")])
+        assert "webhook_secret_encrypted" not in _columns("oauth_client")
+    finally:
+        call_command("migrate", verbosity=0)
+        Client.objects.filter(pk=hooked.pk).delete()
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_a_drop_migration_that_stopped_halfway_runs_again_and_finishes() -> None:
+    """MySQL commits each DDL statement alone: if the process dies after one column went, the
+    next `migrate` runs the migration from the top and must not fail on the missing column."""
+    _migrate(PREVIOUS)  # the Fernet columns out of the models, still in the database
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE oauth_signingkey DROP COLUMN private_key_encrypted")
+    try:
+        MigrationExecutor(connection).migrate(
+            [
+                ("oauth", "0019_drop_secret_fernet_columns"),
+                ("accounts", "0011_drop_totp_secret_fernet_column"),
+            ]
+        )
+        assert "webhook_secret_encrypted" not in _columns("oauth_client")
+    finally:
+        call_command("migrate", verbosity=0)
+    assert "private_key_encrypted" not in _columns("oauth_signingkey")
+    assert "secret_encrypted" not in _columns("accounts_totpdevice")
+
+
+def _columns(table: str) -> list[str]:
+    with connection.cursor() as cursor:
+        return [c.name for c in connection.introspection.get_table_description(cursor, table)]
+
+
+def test_a_retired_signing_key_that_cannot_be_opened_is_not_a_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a lost key bundle the retired keys stay sealed with the lost key. Nothing reads their
+    private half (the JWKS carries the public one), so status counts them apart and exits 0 —
+    while a signing key that is active and cannot be opened still fails."""
+    old = create_signing_key()
+    monkeypatch.setenv("KIT_ENCRYPTION_KEYS", "k9:" + SECOND_KEY.split(":")[1])  # k1 is lost
+    rotate_signing_key()  # a new active key sealed with k9; the old one is retired
+    out = io.StringIO()
+
+    call_command("secrets", "status", stdout=out)
+
+    text = out.getvalue()
+    assert "oauth.SigningKey.private_key_sealed: rows=2 empty=0 unopenable=0" in text
+    assert "retired_unopenable=1" in text
+    assert stored(SigningKey, old.pk, "private_key_sealed").startswith("enc1:k1:")  # left alone
+
+    SigningKey.objects.filter(active=True).update(active=False)
+    SigningKey.objects.filter(pk=old.pk).update(
+        active=True, retired_at=None
+    )  # the lost one is live
+    with pytest.raises(CommandError):
+        call_command("secrets", "status", stdout=io.StringIO())
 
 
 def test_a_wrong_kit_key_does_not_stop_the_reads_that_need_no_secret(
@@ -288,14 +418,14 @@ def test_status_counts_rows_and_key_ids_and_reads_only() -> None:
 
 
 def test_status_fails_on_a_secret_that_is_missing() -> None:
-    key = create_signing_key()
-    SigningKey.objects.filter(pk=key.pk).update(private_key_sealed=None)
+    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
+    Client.objects.filter(pk=site.pk).update(webhook_url="https://site.example/hook")
     out = io.StringIO()
 
     with pytest.raises(CommandError):
         call_command("secrets", "status", stdout=out)
 
-    assert "oauth.SigningKey.private_key_sealed: rows=0 empty=1" in out.getvalue()
+    assert "oauth.Client.webhook_secret_sealed: rows=0 empty=1" in out.getvalue()
 
 
 def test_status_does_not_count_a_client_without_a_webhook_as_missing() -> None:

@@ -34,7 +34,7 @@
    - 끝난(성공 또는 포기) 웹훅 전송 행: 만든 지 30일 지나면 지운다(본문에 `sub`가 있다).
    - 요청 제한 카운터(`ThrottleCounter`, 키에 IP가 있다): 하루 넘게 쉰 행(창·차단이 모두 끝남)을 지운다. 모든 규칙의 창·차단이 1시간 이하라 판단이 바뀌지 않는다.
 6. **웹훅.**
-   - 클라이언트에 `webhook_url`(https만)과 서명 비밀을 둔다. 비밀은 32바이트 난수의 hex 64자이고, HMAC에 원문이 필요하므로 해시가 아니라 `SIGNING_KEY_ENCRYPTION_KEY`(Fernet, `services/crypto.py`)로 암호화해 저장한다. 발급 때 한 번만 보인다(`clients webhook`, admin). 웹훅 URL은 운영자가 정하는 값이라 CIMD처럼 주소 고정(사설 주소 차단)은 하지 않는다. 리다이렉트는 따라가지 않는다.
+   - 클라이언트에 `webhook_url`(https만)과 서명 비밀을 둔다. 비밀은 32바이트 난수의 hex 64자이고, HMAC에 원문이 필요하므로 해시가 아니라 키트 `EncryptedField`(`KIT_ENCRYPTION_KEYS`, `services/crypto.py`)로 봉인해 저장한다. 발급 때 한 번만 보인다(`clients webhook`, admin). 웹훅 URL은 운영자가 정하는 값이라 CIMD처럼 주소 고정(사설 주소 차단)은 하지 않는다. 리다이렉트는 따라가지 않는다.
    - 본문 `{"id": <ULID>, "type": "user.deleted", "sub": "...", "occurred_at": "<ISO 8601 UTC>"}`, 헤더 `X-Sandcorp-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`, `X-Sandcorp-Event`, `X-Sandcorp-Delivery`(= `id`). 받는 쪽 검증은 `docs/resource-server-token-validation.md` 11절(5분 창, `id` 중복 무시).
    - **요청 안에서 보내지 않는다.** 탈퇴 트랜잭션은 `WebhookDelivery` 행만 남기고, 전송기 `manage.py webhooks deliver`(5분마다)가 보낸다. 행은 조건부 update로 선점(10분 임대)하므로 전송기가 겹쳐 돌아도 한 번만 보낸다.
    - 2xx면 끝. 그 밖은 실패 뒤 5분·15분·1시간·3시간·6시간·12시간·24시간 뒤 다시 보내고(최대 8번, 약 2일), 8번째도 실패하면 포기(`gave_up_at`)한다. 포기한 전송은 `webhooks list`에 보인다. 본문과 `id`는 시도마다 같고 서명(`t`)만 새로 만든다.
@@ -44,7 +44,7 @@
 ## 결과
 
 - 이미 발급된 액세스 토큰은 만료(최대 10분)까지 서명상 유효하다. 사이트는 웹훅을 받아 그 `sub`를 정리하고, 리프레시 실패(`invalid_grant`)를 로그아웃으로 다룬다.
-- 웹훅 비밀은 `SIGNING_KEY_ENCRYPTION_KEY`(옛 Fernet 열)와 `KIT_ENCRYPTION_KEYS`(봉인 열, #171)에 묶인다. 그 키를 바꾸면 서명 키·TOTP 비밀과 함께 웹훅 비밀도 다시 발급해야 한다.
+- 웹훅 비밀은 `KIT_ENCRYPTION_KEYS`(봉인 열, #171; 옛 Fernet 열과 `SIGNING_KEY_ENCRYPTION_KEY`는 #186으로 없어졌다)에 묶인다. 그 키를 바꾸면 서명 키·TOTP 비밀과 함께 웹훅 비밀도 다시 발급해야 한다.
 - 탈퇴 계정 행은 영구히 남는다(개인정보 없는 묘비). 수가 늘어도 행 크기가 작아 문제 삼지 않는다.
 - 이미 저장된 옛 행의 IP는 줄이지 않는다(1년 정책으로 사라지고, 회원 것은 탈퇴 때 지워진다). 요청 제한 카운터 키는 원본 IP 그대로다.
 - IP 익명화는 감사 기록의 `ip` 칼럼만 지운다. `detail`에 IP를 넣는 기록 종류를 새로 만들면 이 규칙도 함께 고친다.

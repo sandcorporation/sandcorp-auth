@@ -12,7 +12,7 @@ class TotpDevice(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="totp_device"
     )
     # The TOTP secret sealed with sandcorp-kit's `EncryptedField` (#171); see `oauth.SigningKey`.
-    secret_sealed = SealedField(null=True, blank=True, editable=False)  # type: ignore[misc]
+    secret_sealed = SealedField(editable=False)
     created_at = models.DateTimeField()
     confirmed_at = models.DateTimeField(null=True, blank=True)
     # Time-step counter of the last accepted code; codes at or before it are refused (no replay).
