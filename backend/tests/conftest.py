@@ -325,6 +325,12 @@ class FakeProviders:
         self.get_headers: list[dict[str, str]] = []
         self.posted: list[tuple[str, dict[str, str]]] = []
         self.requested: list[str] = []
+        # provider -> what its token answer says for `token_type` (None: the field is left out)
+        self.token_types: dict[str, object] = {}
+
+    def _token_answer(self, provider: str, body: dict[str, object]) -> FetchedDocument:
+        body["token_type"] = self.token_types.get(provider, body["token_type"])
+        return self._json({name: value for name, value in body.items() if value is not None})
 
     @staticmethod
     def sign(claims: dict[str, object], *, key: RSAPrivateKey | None = None) -> str:
@@ -348,14 +354,18 @@ class FakeProviders:
             if claims is None:
                 return self._json({"error": "invalid_grant"}, 400)
             token = claims if isinstance(claims, str) else self.sign(claims)
-            return self._json({"access_token": "ya29.fake", "id_token": token})
+            return self._token_answer(
+                "google", {"access_token": "ya29.fake", "token_type": "Bearer", "id_token": token}
+            )
         if url == KAKAO_TOKEN_URL:
             user = self.kakao_codes.pop(code, None)
             if user is None:
                 return self._json({"error": "invalid_grant"}, 400)
             access_token = f"kakao-at-{len(self.kakao_tokens)}"
             self.kakao_tokens[access_token] = user
-            return self._json({"access_token": access_token, "token_type": "bearer"})
+            return self._token_answer(
+                "kakao", {"access_token": access_token, "token_type": "bearer"}
+            )
         if url == GITHUB_TOKEN_URL:
             answer = self.github_codes.pop(code, None)
             if answer is None:  # GitHub answers 200 with an error object
@@ -364,12 +374,13 @@ class FakeProviders:
                 return self._json({"error": answer["token_error"]})
             access_token = f"gho_fake{len(self.github_tokens)}"
             self.github_tokens[access_token] = answer
-            return self._json(
+            return self._token_answer(
+                "github",
                 {
                     "access_token": access_token,
                     "token_type": "bearer",
                     "scope": "read:user,user:email",
-                }
+                },
             )
         raise FetchError(f"no fake provider at {url}")
 

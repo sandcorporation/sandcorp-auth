@@ -114,6 +114,19 @@ def _post(url: str, data: dict[str, str], what: str) -> JSONObject:
         raise SocialLoginFailed(f"{what}_unreachable") from error
 
 
+def _token_answer(url: str, data: dict[str, str], what: str) -> JSONObject:
+    """A token endpoint's answer. RFC 6749 7.1: a client does not use a token of a kind it does not
+    understand. The access token is sent as a Bearer, so `token_type` has to be `bearer` (the
+    case does not matter) when the answer names one. An answer that leaves it out is taken as it
+    is: it is optional in practice and the id_token/profile checks that follow do not depend on it."""
+    answer = _post(url, data, what)
+    if "token_type" in answer:
+        token_type = answer["token_type"]
+        if not isinstance(token_type, str) or token_type.casefold() != "bearer":
+            raise SocialLoginFailed(f"{what}_type")
+    return answer
+
+
 def _fetch(url: str, headers: dict[str, str], what: str) -> FetchedDocument:
     try:
         return get_provider_http().get(url, headers=headers)
@@ -161,7 +174,7 @@ class GoogleProvider:
     def fetch_profile(
         self, *, code: str, redirect_uri: str, code_verifier: str, nonce: str
     ) -> ExternalProfile:
-        answer = _post(
+        answer = _token_answer(
             GOOGLE_TOKEN_URL,
             {
                 "grant_type": "authorization_code",
@@ -260,7 +273,7 @@ class KakaoProvider:
     def fetch_profile(
         self, *, code: str, redirect_uri: str, code_verifier: str, nonce: str
     ) -> ExternalProfile:
-        answer = _post(
+        answer = _token_answer(
             KAKAO_TOKEN_URL,
             {
                 "grant_type": "authorization_code",
@@ -318,7 +331,7 @@ class GitHubProvider:
     def fetch_profile(
         self, *, code: str, redirect_uri: str, code_verifier: str, nonce: str
     ) -> ExternalProfile:
-        answer = _post(
+        answer = _token_answer(
             GITHUB_TOKEN_URL,
             {
                 "code": code,

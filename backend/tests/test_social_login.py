@@ -445,6 +445,48 @@ def test_id_tokens_google_would_not_vouch_for_are_refused(
     assert AuditEvent.objects.get(kind=audit.SOCIAL_LOGIN_FAILED).detail["reason"] == reason
 
 
+def login_with(
+    client: Client, fake: FakeProviders, provider: str, next_url: str
+) -> TestResponse:
+    if provider == "google":
+        return google_login(client, fake, next_url)
+    if provider == "kakao":
+        return kakao_login(client, fake, next_url, kakao_user())
+    return github_login(client, fake, next_url, github_answer())
+
+
+@pytest.mark.parametrize("provider", ["google", "kakao", "github"])
+@pytest.mark.parametrize("token_type", ["mac", "DPoP", "", " bearer", "bearer2", 7, ["bearer"]])
+def test_a_token_answer_of_another_kind_than_bearer_is_refused(
+    client: Client, fake_providers: FakeProviders, next_url: str, provider: str, token_type: object
+) -> None:
+    """RFC 6749 7.1: a token of a kind the client does not understand is not used as a Bearer."""
+    fake_providers.token_types[provider] = token_type
+    response = login_with(client, fake_providers, provider, next_url)
+    assert response.status_code == 400, response.content
+    assert "_auth_user_id" not in client.session
+    assert not ExternalIdentity.objects.exists()
+    assert AuditEvent.objects.get(kind=audit.SOCIAL_LOGIN_FAILED).detail["reason"] == (
+        f"{provider}_token_type"
+    )
+    assert not fake_providers.get_headers or all(
+        "Authorization" not in headers for headers in fake_providers.get_headers
+    )
+
+
+@pytest.mark.parametrize("provider", ["google", "kakao", "github"])
+@pytest.mark.parametrize("token_type", ["bearer", "Bearer", "BEARER", None])
+def test_a_bearer_token_answer_or_one_without_token_type_is_taken(
+    client: Client, fake_providers: FakeProviders, next_url: str, provider: str, token_type: object
+) -> None:
+    """The case is ignored (RFC 6749 7.1 token types are case-insensitive); a missing field is
+    taken as before — some providers leave it out and the access token is still a Bearer."""
+    fake_providers.token_types[provider] = token_type
+    response = login_with(client, fake_providers, provider, next_url)
+    assert response.status_code == 302, response.content
+    assert ExternalIdentity.objects.filter(provider=provider).exists()
+
+
 def test_expiry_is_judged_by_the_service_clock(
     client: Client, fake_providers: FakeProviders, next_url: str, frozen_clock: FrozenClock
 ) -> None:
