@@ -5,7 +5,9 @@ private key, a TOTP secret, a webhook secret. `survey` only reads — per column
 secret, how many have none where one is needed (`empty`), cannot be opened (`unopenable` — the key
 that sealed it left the bundle) or were sealed with an older key than the write key (`stale_key`).
 `reseal` seals the rows with an older key again with the write key (key rotation). A row that
-cannot be opened has no other copy to be sealed from, so it is only counted. Only counts and class
+cannot be opened has no other copy to be sealed from, so it is only counted. A retired signing
+key that cannot be opened is counted apart (`retired_unopenable`) and is not a failure: nothing
+reads its private half. Only counts and class
 names are ever printed — no value, no key, no exception text.
 """
 
@@ -24,6 +26,9 @@ class Column:
     model: type[Model]
     name: str  # the sealed column
     needed: Q  # the rows that must hold a secret
+    # Rows whose secret nothing reads any more (a retired signing key: the JWKS carries its public
+    # half). When one cannot be opened it is counted apart and is not a failure.
+    unread: Q | None = None
 
 
 @dataclass
@@ -32,12 +37,13 @@ class Tally:
     empty: int = 0  # rows that need a secret and have none
     unopenable: int = 0  # the key is not in the bundle, or the value is damaged
     stale_key: int = 0  # sealed with a key other than the write key (correct, but not current)
+    retired_unopenable: int = 0  # of the unread rows, those that cannot be opened (no failure)
     resealed: int = 0  # of those, rows sealed again now
 
     def line(self, label: str) -> str:
         return (
             f"{label}: rows={self.rows} empty={self.empty} unopenable={self.unopenable} "
-            f"stale_key={self.stale_key}"
+            f"stale_key={self.stale_key} retired_unopenable={self.retired_unopenable}"
         )
 
     @property
@@ -59,7 +65,13 @@ def columns() -> list[Column]:
     from oauth.models import Client, SigningKey
 
     return [
-        Column("oauth.SigningKey.private_key_sealed", SigningKey, "private_key_sealed", Q()),
+        Column(
+            "oauth.SigningKey.private_key_sealed",
+            SigningKey,
+            "private_key_sealed",
+            Q(),
+            unread=Q(active=False),
+        ),
         Column("accounts.TotpDevice.secret_sealed", TotpDevice, "secret_sealed", Q()),
         Column(
             "oauth.Client.webhook_secret_sealed",
@@ -106,6 +118,11 @@ def _walk(column: Column, *, repair: bool) -> Tally:
         .filter(**{f"{column.name}__isnull": True})
         .count()
     )
+    unread = (
+        set(model._default_manager.filter(column.unread).values_list("pk", flat=True))
+        if column.unread is not None
+        else set()
+    )
     stored_rows = model._default_manager.filter(**{f"{column.name}__isnull": False}).order_by("pk")
     for pk, stored in stored_rows.values_list("pk", column.name):
         tally.rows += 1
@@ -113,7 +130,10 @@ def _walk(column: Column, *, repair: bool) -> Tally:
         try:
             plain = reveal_text(column, text)
         except Exception:  # the key is not in the bundle, or the value is damaged
-            tally.unopenable += 1
+            if pk in unread:
+                tally.retired_unopenable += 1
+            else:
+                tally.unopenable += 1
             continue
         if kit_crypto.key_id_of(text) == current:
             continue

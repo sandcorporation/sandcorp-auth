@@ -291,17 +291,19 @@ docker exec sandcorp-auth-web-1 python manage.py dumpdata --natural-foreign --in
 **저장된 비밀의 봉인(#171, #186)**: 서명 개인 키(`oauth.SigningKey`)·TOTP 비밀(`accounts.TotpDevice`)·웹훅 비밀(`oauth.Client`)은 봉인 열(`…_sealed`, 키트 `EncryptedField`, 키 묶음 `KIT_ENCRYPTION_KEYS`) 하나에만 쓰고 읽는다. 봉인 열은 행을 읽을 때 풀지 않는다(키 묶음이 틀려도 JWKS·클라이언트 조회·로그인 화면은 멈추지 않고, 비밀 자체가 필요한 서명·TOTP 검사·웹훅 서명만 실패한다 — 틀린 것은 `secrets status`가 알린다). 옛 Fernet 열(`private_key_encrypted`·`secret_encrypted`·`webhook_secret_encrypted`)과 `SIGNING_KEY_ENCRYPTION_KEY`는 #186 단계 2(`accounts.0011`·`oauth.0019`)로 **없어졌다**. 봉인 열은 서명 키·TOTP는 NOT NULL, 웹훅은 NULL 허용(웹훅이 없는 클라이언트)이다. 그 마이그레이션은 봉인 열이 빈 행이 하나라도 있으면(옛 열에만 비밀이 있다는 뜻) 아무것도 바꾸기 전에 멈춘다. **옛 열은 비어 있지 않아도 지운다 — 되돌리려면 덤프 복원뿐이다**(되돌리면 빈 열만 다시 생긴다). 옛 키 `SIGNING_KEY_ENCRYPTION_KEY`는 봉인된 적 없는 옛 DB를 처음 migrate할 때(`accounts.0009`·`oauth.0017`)만 읽히고 운영에는 필요 없다 — `.env`에서 빼도 된다.
 
 - **배포 전**: 운영 `.env`(web·worker)에 `KIT_ENCRYPTION_KEYS`·`KIT_BLIND_INDEX_KEY`가 있어야 한다(없으면 기동 실패). 병합 전에 DB 덤프를 받는다.
-- **배포 뒤**: `docker exec -it sandcorp-auth-web-1 python manage.py secrets status` — **읽기만 한다.** 열마다 봉인된 행(`rows`)·비밀이 있어야 하는데 비어 있는 행(`empty`)·열 수 없는 행(`unopenable`)·옛 키로 봉인된 행(`stale_key`)과 키 id별 행 수를 본다. 비었거나 열 수 없는 행이 있으면 종료 코드 1.
+- **배포 뒤**: `docker exec -it sandcorp-auth-web-1 python manage.py secrets status` — **읽기만 한다.** 열마다 봉인된 행(`rows`)·비밀이 있어야 하는데 비어 있는 행(`empty`)·열 수 없는 행(`unopenable`)·옛 키로 봉인된 행(`stale_key`)과 키 id별 행 수를 본다. 비었거나 열 수 없는 행이 있으면 종료 코드 1이다. 은퇴한 서명 키 행이 못 열리는 것은 `retired_unopenable`로 따로 세고 종료 코드에 넣지 않는다(은퇴한 키의 개인 키는 아무도 읽지 않는다).
 - `manage.py secrets reseal` — 옛 키로 봉인된 행을 현재 쓰기 키로 다시 봉인한다(키 회전). 열 수 없는 행은 다른 사본이 없어 세기만 한다(종료 코드 1). 몇 번 돌려도 같다.
 - **키 회전**: 새 키를 `KIT_ENCRYPTION_KEYS` **맨 앞**에 두고(옛 키는 뒤에 남긴다) web·worker를 다시 띄운 뒤 `secrets reseal`. `secrets status`에서 옛 키 id의 행이 0이 되면 옛 키를 묶음에서 뺀다. **경고**: 아직 쓰이는 키 id를 빼거나 값을 잘못 넣으면 그 비밀은 열 수 없다(서명 키라면 토큰 발급이 멈춘다) — `secrets status`에서 그 키 id가 0일 때만 뺀다.
 - **롤백**: 마이그레이션을 되돌려도 지워진 옛 열의 값은 돌아오지 않는다(빈 열만 다시 생긴다). 이미지는 단계 1 판(`75b1ed9`, 옛 열을 모델에서 뺀 판)까지는 돌릴 수 있고(그 모델은 옛 열을 읽지 않는다), 그 이전(#188)으로는 병합 전 DB 덤프 복원뿐이다.
 
-**`KIT_ENCRYPTION_KEYS`를 잃었을 때**: 봉인된 서명 개인 키·TOTP 비밀·웹훅 비밀을 열 수 없다(`secrets status`가 `unopenable`로 센다). 서명 키는 토큰 발급이 실패하고 TOTP는 로그인이, 웹훅은 서명이 실패한다. JWKS·계정·클라이언트·동의·리프레시 토큰은 그대로이므로 새 키 묶음으로 비밀만 다시 만든다.
+**`KIT_ENCRYPTION_KEYS`를 잃었을 때**: 봉인된 서명 개인 키·TOTP 비밀·웹훅 비밀을 열 수 없다(`secrets status`가 `unopenable`로 센다). 서명 키는 토큰 발급이 실패하고 TOTP는 로그인이, 웹훅은 서명이 실패한다. JWKS(공개 키)·계정·클라이언트·동의·리프레시 토큰은 그대로이므로 새 키 묶음으로 비밀만 다시 만든다.
 
 1. 새 키 묶음을 만들어 `.env`의 `KIT_ENCRYPTION_KEYS`를 바꾸고 web·worker를 다시 띄운다(Jenkins 재실행. 손으로 하려면 `ops/offhost-build.md`의 「이 저장소의 사정」대로 `AUTH_IMAGE`를 줘야 한다).
-2. `manage signing_keys rotate` — 새 활성 키가 생기고 옛 키는 은퇴한다. 옛 키로 서명된 토큰은 어차피 검증할 수 없게 된 것이니 기다릴 것은 없다.
-3. 사이트는 모르는 `kid`를 만나면 JWKS를 다시 받으므로 따로 할 일은 없다. 이미 나간 액세스 토큰은 무효가 되고, 리프레시 토큰(DB 저장, 서명과 무관)은 그대로 쓸 수 있다.
-4. TOTP: `manage owner reset-totp`로 장치를 지우고 다음 로그인에 다시 등록한다. 웹훅: 클라이언트마다 `manage clients webhook --client-id=<id> --rotate-secret`으로 새 비밀을 만들어 사이트에 다시 전달한다. 못 여는 옛 행은 `secrets status`에 남으니 이 둘을 한 뒤 다시 확인한다.
+2. `manage signing_keys rotate` — 새 활성 키(새 묶음으로 봉인)가 생기고 잃은 키로 봉인된 옛 키는 은퇴한다. 은퇴한 키는 유예 시간(액세스 토큰 수명) 동안 JWKS에 공개 키가 남으므로 이미 나간 액세스 토큰은 만료까지 검증된다. 리프레시 토큰(DB 저장, 서명과 무관)은 그대로 쓸 수 있다. 사이트는 모르는 `kid`를 만나면 JWKS를 다시 받으므로 따로 할 일은 없다.
+3. TOTP: `manage owner reset-totp`로 장치를 지우고 다음 로그인에 다시 등록한다. 웹훅: 클라이언트마다 `manage clients webhook --client-id=<id> --rotate-secret`으로 새 비밀을 만들어 사이트에 다시 전달한다.
+4. `secrets status`로 확인한다. **은퇴한 옛 서명 키 행은 비밀을 열 수 없는 채로 남는다 — 지우지 않는다.** 이 행은 `retired_unopenable`로 따로 세고 종료 코드에 넣지 않는다(개인 키는 아무도 읽지 않고 JWKS는 공개 키만 쓴다). 서명 키 열의 `retired_unopenable`이 은퇴한 키 수와 같고 `unopenable`·`empty`가 0이며 종료 코드가 0이면 끝이다. TOTP·웹훅 열에 `unopenable`이 남으면 3단계가 덜 된 것이고, **활성 서명 키**의 `unopenable`은 2단계를 안 했다는 뜻이다.
+
+**마이그레이션 `oauth.0019`·`accounts.0011`이 중간에 멈췄을 때**(배포 시간 초과·연결 끊김): MySQL은 DDL 문장을 하나씩 확정하므로 일부 열만 지워진 채 `django_migrations`에 기록되지 않을 수 있다. 두 마이그레이션은 열이 남아 있을 때만 지우므로 **같은 배포를 다시 돌리면 이어서 끝난다**(손으로 고칠 것 없음). 점검(봉인 열이 빈 행이 있으면 멈춤)에 걸렸다면 오류 메시지의 `empty` 행부터 처리한다 — 서명 키는 `signing_keys rotate`, TOTP는 `owner reset-totp`, 웹훅은 `clients webhook --client-id=<id> --rotate-secret`(또는 `--remove`)을 **돌고 있는 이전 판에서** 한 뒤 다시 배포한다. 값이 옛 열에만 있다면 병합 전 덤프에서 되살린다.
 
 ## 6. 클라이언트가 붙는 흐름과 문제 볼 곳
 

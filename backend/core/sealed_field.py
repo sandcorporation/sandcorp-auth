@@ -1,10 +1,11 @@
 """A sealed column that is not opened when its row is loaded (#171).
 
 sandcorp-kit's `EncryptedField` unseals on every load, so one wrong key in `KIT_ENCRYPTION_KEYS`
-would stop every query that touches the row — the JWKS, every client lookup. While the Fernet
-column is the one that is read, nothing needs the sealed text at all. `SealedField` loads it as it
-is stored (`Stored`, still `enc1:…`), saves a loaded value back unchanged, and seals a plain
-`str` assigned to it with the kit's write key as before. Opening is explicit: `reveal`.
+would stop every query that touches the row — the JWKS, every client lookup, a login screen —
+though only signing, a TOTP check or a webhook signature needs the secret itself. `SealedField`
+loads it as it is stored (`Stored`, still `enc1:…`), saves a loaded value back unchanged, and
+seals a plain `str` assigned to it with the kit's write key as before. Opening is
+explicit: `reveal`.
 
 It deconstructs as the kit's `EncryptedField`, so migrations (and their historical models) use the
 kit's field and need no change.

@@ -32,7 +32,7 @@ def _live_marker(condition: Q) -> models.GeneratedField:
 
 
 class SigningKey(models.Model):
-    """An Ed25519 key that signs access tokens. The private half is stored Fernet-encrypted.
+    """An Ed25519 key that signs access tokens. The private half is stored sealed.
 
     Exactly one key is active (it signs new tokens). Rotation retires the active key
     (`retired_at`); a retired key stays in the JWKS for ACCESS_TOKEN_LIFETIME afterwards.

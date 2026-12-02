@@ -1,21 +1,23 @@
-"""The data migrations that sealed the stored secrets (`accounts.0009`, `oauth.0017`, #171).
+"""The data migrations that sealed the stored secrets (`accounts.0009`, `oauth.0017`, #171), and
+the helpers of the ones that dropped the Fernet columns (`accounts.0011`, `oauth.0019`, #186).
 
-They read the old Fernet columns of the historical models and write the sealed ones; a database
-that was never sealed is the only one that has rows to fill (a new or empty one has none, so
-nothing here needs a key then). The columns left the models in #186 and go from the database in
-the release after; the sealed column is the one every other part of the app reads
-(`core.sealed_columns` checks it). This module imports no app code, so later releases can
-change or drop that code without breaking `migrate` on an empty database. Only counts and class
-names are ever printed or raised — no value, no key, no exception text (those can quote a token).
+The sealing ones read the old Fernet columns of the historical models and write the sealed ones; a
+database that was never sealed is the only one that has rows to fill (a new or empty one has none,
+so nothing here needs a key then). The columns left the models and the database in #186; the
+sealed column is the one every other part of the app reads (`core.sealed_columns` checks it). This
+module imports no app code, so later releases can change or drop that code without breaking
+`migrate` on an empty database. Only counts and class names are ever printed or raised — no value,
+no key, no exception text (those can quote a token).
 """
 
 import base64
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from cryptography.fernet import Fernet
 from django.apps.registry import Apps
 from django.conf import settings
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.models import Model
 from sandcorp_kit.core import crypto as kit_crypto
 
@@ -112,14 +114,60 @@ def migrate(columns: Iterable[Column]) -> None:
 
 def require_sealed(apps: Apps, app_label: str, model: str, sealed: str) -> None:
     """For the migrations that drop the Fernet columns (#186): a row whose sealed column is empty
-    has its only copy of the secret in the Fernet column, so they stop before changing anything,
-    with the table and a count — never a value."""
+    has no secret the app can read, so they stop before changing anything, with the table and a
+    count — never a value."""
     rows = apps.get_model(app_label, model)._default_manager.filter(**{f"{sealed}__isnull": True})
     count = rows.count()
     if count:
         raise RuntimeError(
-            f"{app_label}.{model}: {count} row(s) have no sealed value ({sealed} is empty) — "
-            "their secret is only in the Fernet column. Seal them first: set "
-            "SIGNING_KEY_ENCRYPTION_KEY and KIT_ENCRYPTION_KEYS, `migrate <app> 0016` (accounts: "
-            "0008) to undo the migrations after the sealing one, then `migrate` again."
+            f"{app_label}.{model}: {count} row(s) have no sealed value ({sealed} is empty). "
+            "Handle the `empty` rows of `manage.py secrets status` on the release that is "
+            "running first (signing key: `signing_keys rotate`; TOTP: `owner reset-totp`), "
+            "or restore the value from a dump if only the old column had it; then migrate."
         )
+
+
+def require_sealed_webhooks(apps: Apps) -> None:
+    """Same for a client that has a webhook URL but no sealed webhook secret."""
+    clients = apps.get_model("oauth", "Client")._default_manager
+    count = clients.exclude(webhook_url="").filter(webhook_secret_sealed__isnull=True).count()
+    if count:
+        raise RuntimeError(
+            f"oauth.Client: {count} client(s) have a webhook URL and no sealed webhook secret. "
+            "Run `clients webhook --client-id=<id> --rotate-secret` (or `--remove`) for them on "
+            "the release that is running, then migrate."
+        )
+
+
+def drop_column(table: str, column: str) -> Callable[[Apps, BaseDatabaseSchemaEditor], None]:
+    """A migration step that drops `column` only if it is still there. MySQL commits every DDL
+    statement alone, so a migration that died after one of them is run again from the top; a
+    plain `DROP COLUMN` would fail on the column that is already gone, every deploy."""
+
+    def forwards(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+        connection = schema_editor.connection
+        with connection.cursor() as cursor:
+            names = [c.name for c in connection.introspection.get_table_description(cursor, table)]
+        if column in names:
+            schema_editor.execute(
+                f"ALTER TABLE {schema_editor.quote_name(table)} "
+                f"DROP COLUMN {schema_editor.quote_name(column)}"
+            )
+
+    return forwards
+
+
+def add_column(table: str, column: str) -> Callable[[Apps, BaseDatabaseSchemaEditor], None]:
+    """The reverse of `drop_column`: an empty, nullable column (the values are not coming back)."""
+
+    def backwards(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+        connection = schema_editor.connection
+        with connection.cursor() as cursor:
+            names = [c.name for c in connection.introspection.get_table_description(cursor, table)]
+        if column not in names:
+            schema_editor.execute(
+                f"ALTER TABLE {schema_editor.quote_name(table)} "
+                f"ADD COLUMN {schema_editor.quote_name(column)} longblob NULL"
+            )
+
+    return backwards

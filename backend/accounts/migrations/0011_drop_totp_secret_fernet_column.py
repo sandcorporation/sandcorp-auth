@@ -2,15 +2,16 @@
 
 The column left the model in 0010 and the release that did so is in production. Its value is
 dropped even where it is not empty: the sealed column holds the secret. A row with no sealed value
-stops the migration first, before anything is changed. There is no way back except restoring a
-dump (reversing it adds an empty nullable column)."""
+stops the migration first, before anything is changed. The column is dropped only if it is still
+there, so a run that died half way can be run again. There is no way back except restoring a dump
+(reversing it adds an empty nullable column)."""
 
 from django.apps.registry import Apps
 from django.db import migrations
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from sandcorp_kit.core import encfields
 
-from core.secret_backfill import require_sealed
+from core.secret_backfill import add_column, drop_column, require_sealed
 
 
 def check(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -27,8 +28,9 @@ class Migration(migrations.Migration):
             name="secret_sealed",
             field=encfields.EncryptedField(editable=False),
         ),
-        migrations.RunSQL(
-            sql="ALTER TABLE accounts_totpdevice DROP COLUMN secret_encrypted",
-            reverse_sql="ALTER TABLE accounts_totpdevice ADD COLUMN secret_encrypted longblob NULL",
+        migrations.RunPython(
+            drop_column("accounts_totpdevice", "secret_encrypted"),
+            add_column("accounts_totpdevice", "secret_encrypted"),
+            atomic=False,  # DDL: MySQL cannot roll it back, and refuses it inside a transaction
         ),
     ]

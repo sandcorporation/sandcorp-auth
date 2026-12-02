@@ -31,7 +31,13 @@ from oauth.models import Client, SigningKey
 from services import totp, webhooks
 from services.confidential_clients import create_confidential_client
 from services.crypto import pack, unpack
-from services.signing import active_signing_key, b64url, create_signing_key, list_signing_keys
+from services.signing import (
+    active_signing_key,
+    b64url,
+    create_signing_key,
+    list_signing_keys,
+    rotate_signing_key,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -296,6 +302,79 @@ def test_the_drop_migrations_stop_at_a_row_that_has_no_sealed_value() -> None:
         apps.get_model("oauth", "SigningKey").objects.all().delete()
         apps.get_model("accounts", "TotpDevice").objects.all().delete()
         call_command("migrate", verbosity=0)
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_the_drop_migration_checks_the_webhook_secret_of_a_client_that_has_a_webhook() -> None:
+    """A client with a URL and no sealed secret stops the migration; a client without a webhook
+    (empty sealed column, the usual case) does not."""
+    _migrate(SEALED)
+    create_confidential_client("plain", ["https://plain.example/cb"], actor="test")  # no webhook
+    hooked = create_confidential_client("hooked", ["https://hooked.example/cb"], actor="t").client
+    Client.objects.filter(pk=hooked.pk).update(webhook_url="https://hooked.example/hook")
+    try:
+        with pytest.raises(RuntimeError, match="webhook URL and no sealed webhook secret"):
+            MigrationExecutor(connection).migrate([("oauth", "0019_drop_secret_fernet_columns")])
+        assert "webhook_secret_encrypted" in _columns("oauth_client")  # nothing was dropped
+
+        Client.objects.filter(pk=hooked.pk).update(webhook_url="")  # now only the plain kind left
+        MigrationExecutor(connection).migrate([("oauth", "0019_drop_secret_fernet_columns")])
+        assert "webhook_secret_encrypted" not in _columns("oauth_client")
+    finally:
+        call_command("migrate", verbosity=0)
+        Client.objects.filter(pk=hooked.pk).delete()
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_a_drop_migration_that_stopped_halfway_runs_again_and_finishes() -> None:
+    """MySQL commits each DDL statement alone: if the process dies after one column went, the
+    next `migrate` runs the migration from the top and must not fail on the missing column."""
+    _migrate(PREVIOUS)  # the Fernet columns out of the models, still in the database
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE oauth_signingkey DROP COLUMN private_key_encrypted")
+    try:
+        MigrationExecutor(connection).migrate(
+            [
+                ("oauth", "0019_drop_secret_fernet_columns"),
+                ("accounts", "0011_drop_totp_secret_fernet_column"),
+            ]
+        )
+        assert "webhook_secret_encrypted" not in _columns("oauth_client")
+    finally:
+        call_command("migrate", verbosity=0)
+    assert "private_key_encrypted" not in _columns("oauth_signingkey")
+    assert "secret_encrypted" not in _columns("accounts_totpdevice")
+
+
+def _columns(table: str) -> list[str]:
+    with connection.cursor() as cursor:
+        return [c.name for c in connection.introspection.get_table_description(cursor, table)]
+
+
+def test_a_retired_signing_key_that_cannot_be_opened_is_not_a_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a lost key bundle the retired keys stay sealed with the lost key. Nothing reads their
+    private half (the JWKS carries the public one), so status counts them apart and exits 0 —
+    while a signing key that is active and cannot be opened still fails."""
+    old = create_signing_key()
+    monkeypatch.setenv("KIT_ENCRYPTION_KEYS", "k9:" + SECOND_KEY.split(":")[1])  # k1 is lost
+    rotate_signing_key()  # a new active key sealed with k9; the old one is retired
+    out = io.StringIO()
+
+    call_command("secrets", "status", stdout=out)
+
+    text = out.getvalue()
+    assert "oauth.SigningKey.private_key_sealed: rows=2 empty=0 unopenable=0" in text
+    assert "retired_unopenable=1" in text
+    assert stored(SigningKey, old.pk, "private_key_sealed").startswith("enc1:k1:")  # left alone
+
+    SigningKey.objects.filter(active=True).update(active=False)
+    SigningKey.objects.filter(pk=old.pk).update(
+        active=True, retired_at=None
+    )  # the lost one is live
+    with pytest.raises(CommandError):
+        call_command("secrets", "status", stdout=io.StringIO())
 
 
 def test_a_wrong_kit_key_does_not_stop_the_reads_that_need_no_secret(
