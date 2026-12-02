@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import jwt
 import pytest
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -331,6 +332,31 @@ def test_userinfo_refuses_missing_expired_and_forged_tokens(
     assert userinfo(owner_client, "not-a-jwt").status_code == 401
     frozen_clock.advance(601)
     assert userinfo(owner_client, access).status_code == 401
+
+
+@pytest.mark.parametrize("exp", [True, False])
+def test_userinfo_token_with_a_boolean_exp_is_refused(
+    owner: User, signing_key: SigningKey, exp: bool
+) -> None:
+    """T7 for our own check: `exp` is an integer, a JSON boolean is not (and `true` is not 1)."""
+    from services.oidc import UserinfoTokenRejected, verify_userinfo_token
+    from services.signing import active_signing_key
+
+    key = active_signing_key()
+    raw = jwt.encode(
+        {
+            "iss": settings.SITE_URL,
+            "sub": owner.username,
+            "aud": USERINFO_RESOURCE,
+            "scope": "openid",
+            "exp": exp,
+        },
+        key.private_key,
+        algorithm="EdDSA",
+        headers={"kid": key.kid},
+    )
+    with pytest.raises(UserinfoTokenRejected, match="not an integer"):
+        verify_userinfo_token(raw)
 
 
 # --- owner profile -------------------------------------------------------------------------

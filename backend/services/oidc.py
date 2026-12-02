@@ -160,7 +160,9 @@ def verify_userinfo_token(raw: str) -> UserinfoGrant:
     except jwt.InvalidTokenError as error:
         raise UserinfoTokenRejected(str(error)) from error
     exp = claims["exp"]
-    if not isinstance(exp, int) or exp <= get_clock().now().timestamp():
+    if not isinstance(exp, int) or isinstance(exp, bool):  # T7: a JSON boolean is no integer
+        raise UserinfoTokenRejected("exp is not an integer")
+    if exp <= get_clock().now().timestamp():
         raise UserinfoTokenRejected("expired")
     user = User.objects.filter(username=str(claims["sub"]), is_active=True).first()
     if user is None:

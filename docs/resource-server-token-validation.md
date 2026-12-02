@@ -88,7 +88,7 @@ OIDC 로그인 정보 스코프(`openid`·`profile`·`email`)는 리소스 스�
 ### 클레임
 
 - **T6.** `iss`·`sub`·`aud`·`client_id`·`scope`·`iat`·`exp`·`jti` 중 하나라도 없으면 거부.
-- **T7.** 타입이 2절 표와 다르면 거부(`iat`·`exp`가 정수가 아니거나, `aud`가 배열이거나, 나머지가 문자열이 아니면).
+- **T7.** 타입이 2절 표와 다르면 거부(`iat`·`exp`가 정수가 아니거나 — JSON `true`·`false`는 정수가 아니다(파이썬에서 `isinstance(value, int)`만 쓰면 `bool`이 통과한다) —, `aud`가 배열이거나, 나머지가 문자열이 아니면).
 - **T8.** `iss`가 `https://auth.sandcorp.co.kr`와 정확히 같지 않으면 거부(끝 `/` 붙은 것도 거부).
 - **T9.** `aud`가 자기 리소스 URL과 정확히 같지 않으면 거부. 문자열 완전 일치만 인정한다: 배열, 끝 `/`, 대소문자 차이, 다른 사이트의 URL 모두 거부. portfolio는 `https://sandcorp.co.kr/mcp`, 뉴스는 `https://news.sandcorp.co.kr/mcp`.
 - **T10.** 현재 시각(유닉스 초)이 `exp + 30`보다 크면 거부. `iat`·`nbf`는 시각 비교를 하지 않는다(존재·타입만 T6·T7).
@@ -251,6 +251,10 @@ class JwksCache:  # J1~J4: 참조 구현의 JwksCache를 그대로 옮긴다
 class TokenRejected(Exception): ...          # → 401 invalid_token
 
 
+def is_integer(value) -> bool:              # T7: 파이썬의 bool은 int라서 따로 뺀다
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 class InsufficientScope(Exception):         # → 403 insufficient_scope
     def __init__(self, required_scope: str) -> None:
         super().__init__(required_scope)
@@ -277,7 +281,7 @@ def validate_access_token(token, *, jwks, audience, owner_sub, required_scope, c
     except jwt.InvalidTokenError as exc:
         raise TokenRejected from exc
     if not (all(isinstance(claims[n], str) for n in ("sub", "client_id", "jti", "scope"))
-            and isinstance(claims["iat"], int) and isinstance(claims["exp"], int)):
+            and is_integer(claims["iat"]) and is_integer(claims["exp"])):
         raise TokenRejected                                             # T7
     if claims["iss"] != ISSUER:                                         # T8
         raise TokenRejected

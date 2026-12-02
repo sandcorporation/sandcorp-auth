@@ -431,6 +431,12 @@ def test_a_callback_for_another_provider_is_refused(
         ({"aud": "someone-else.apps.googleusercontent.com"}, "id_token_aud"),
         ({"iss": "https://evil.example"}, "id_token_iss"),
         ({"exp": 1}, "id_token_expired"),
+        ({"azp": "someone-else.apps.googleusercontent.com"}, "id_token_azp"),
+        ({"azp": ""}, "id_token_azp"),
+        ({"azp": 7}, "id_token_azp"),
+        ({"azp": [settings.GOOGLE_CLIENT_ID]}, "id_token_azp"),
+        ({"exp": True}, "id_token_exp"),
+        ({"exp": "9999999999"}, "id_token_exp"),
     ],
 )
 def test_id_tokens_google_would_not_vouch_for_are_refused(
@@ -445,6 +451,55 @@ def test_id_tokens_google_would_not_vouch_for_are_refused(
     assert AuditEvent.objects.get(kind=audit.SOCIAL_LOGIN_FAILED).detail["reason"] == reason
 
 
+def login_with(client: Client, fake: FakeProviders, provider: str, next_url: str) -> TestResponse:
+    if provider == "google":
+        return google_login(client, fake, next_url)
+    if provider == "kakao":
+        return kakao_login(client, fake, next_url, kakao_user())
+    return github_login(client, fake, next_url, github_answer())
+
+
+@pytest.mark.parametrize("provider", ["google", "kakao", "github"])
+@pytest.mark.parametrize("token_type", ["mac", "DPoP", "", " bearer", "bearer2", 7, ["bearer"]])
+def test_a_token_answer_of_another_kind_than_bearer_is_refused(
+    client: Client, fake_providers: FakeProviders, next_url: str, provider: str, token_type: object
+) -> None:
+    """RFC 6749 7.1: a token of a kind the client does not understand is not used as a Bearer."""
+    fake_providers.token_types[provider] = token_type
+    response = login_with(client, fake_providers, provider, next_url)
+    assert response.status_code == 400, response.content
+    assert "_auth_user_id" not in client.session
+    assert not ExternalIdentity.objects.exists()
+    assert AuditEvent.objects.get(kind=audit.SOCIAL_LOGIN_FAILED).detail["reason"] == (
+        f"{provider}_token_type"
+    )
+    assert not fake_providers.get_headers or all(
+        "Authorization" not in headers for headers in fake_providers.get_headers
+    )
+
+
+@pytest.mark.parametrize("provider", ["google", "kakao", "github"])
+@pytest.mark.parametrize("token_type", ["bearer", "Bearer", "BEARER", None])
+def test_a_bearer_token_answer_or_one_without_token_type_is_taken(
+    client: Client, fake_providers: FakeProviders, next_url: str, provider: str, token_type: object
+) -> None:
+    """The case is ignored (RFC 6749 7.1 token types are case-insensitive); a missing field is
+    taken as before — some providers leave it out and the access token is still a Bearer."""
+    fake_providers.token_types[provider] = token_type
+    response = login_with(client, fake_providers, provider, next_url)
+    assert response.status_code == 302, response.content
+    assert ExternalIdentity.objects.filter(provider=provider).exists()
+
+
+@pytest.mark.parametrize("azp", [None, "OUR"])
+def test_an_id_token_with_our_azp_or_none_is_taken(
+    client: Client, fake_providers: FakeProviders, next_url: str, azp: str | None
+) -> None:
+    """OIDC Core 3.1.3.7: `azp` is optional; when it is there it has to be our client id."""
+    overrides = {"azp": settings.GOOGLE_CLIENT_ID if azp else None}
+    assert google_login(client, fake_providers, next_url, **overrides).status_code == 302
+
+
 def test_expiry_is_judged_by_the_service_clock(
     client: Client, fake_providers: FakeProviders, next_url: str, frozen_clock: FrozenClock
 ) -> None:
@@ -455,8 +510,26 @@ def test_expiry_is_judged_by_the_service_clock(
     client.post("/logout")
     query = start(client, "google", next_url)
     now = int(frozen_clock.now().timestamp())
-    fake_providers.google_codes["the-code"] = google_claims(query, iat=now - 7200, exp=now - 61)
+    fake_providers.google_codes["the-code"] = google_claims(query, iat=now - 7200, exp=now - 31)
     assert callback(client, "google", query).status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("seconds_ago", "taken"), [(29, True), (30, True), (30.5, False), (31, False)]
+)
+def test_an_expired_id_token_is_taken_for_30_seconds_of_clock_skew_only(
+    client: Client,
+    fake_providers: FakeProviders,
+    next_url: str,
+    frozen_clock: FrozenClock,
+    seconds_ago: float,
+    taken: bool,
+) -> None:
+    """Same leeway as T10 of the access token rules: refused when now is greater than `exp + 30`,
+    so exactly 30 seconds is still taken."""
+    now = get_clock().now().timestamp()
+    response = google_login(client, fake_providers, next_url, iat=now - 7200, exp=now - seconds_ago)
+    assert (response.status_code == 302) is taken
 
 
 def test_an_id_token_signed_by_another_key_is_refused(
