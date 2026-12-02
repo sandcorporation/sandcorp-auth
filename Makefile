@@ -1,5 +1,5 @@
 # 한 줄 명령 모음. 자세한 것은 CLAUDE.md 「명령」 절.
-.PHONY: db test lint typecheck check authkit-test authkit-lint authkit-typecheck dev-backend prod-local prod-local-down sync-design
+.PHONY: db test lint typecheck check authkit-test authkit-lint authkit-typecheck dev-backend prod-local prod-local-down sync-design sync-kit-vectors
 
 db:  ## 로컬 시험·개발용 MySQL 26.10 (127.0.0.1:15444, 프로젝트 sandcorp-auth-dev)
 	# --no-recreate: 워크트리마다 init SQL 마운트 경로가 달라 공용 컨테이너를 다시 만들지 않게.
@@ -48,3 +48,9 @@ prod-local:
 
 prod-local-down:
 	docker compose -p sandcorp-auth-local -f docker-compose.prod.yml -f docker-compose.prod-local.yml down -v
+
+# sandcorp-kit 계약 벡터(spec/vectors/auth)를 backend/tests/fixtures/kit_vectors/로 복사한다(커밋 대상, #168).
+# KIT_SHA는 backend/pyproject.toml의 키트 고정과 같은 전체 커밋. 예: make sync-kit-vectors KIT_SHA=765d7961f21cb964614ccd1ee00f70587664145e
+sync-kit-vectors:
+	@test -n "$(KIT_SHA)" || { echo "KIT_SHA=<전체 40자 커밋> 필요"; exit 1; }
+	scripts/sync_kit_vectors.sh $(KIT_SHA)

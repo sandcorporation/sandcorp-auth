@@ -1,0 +1,3 @@
+repo=https://github.com/sandcorporation/sandcorp-kit
+commit=765d7961f21cb964614ccd1ee00f70587664145e
+path=spec/vectors/auth

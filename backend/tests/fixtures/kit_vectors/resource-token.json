@@ -1,0 +1,278 @@
+{
+  "vector": "auth/resource-token",
+  "spec": "spec/modules/auth.md#자원-서버",
+  "description": "자원 서버 액세스 토큰 검증(authkit T1–T10 이식) — 받음과 거부 사유",
+  "fixtures": {
+    "issuer": {
+      "iss": "https://idp.example.test",
+      "jwks_uri": "https://idp.example.test/jwks.json",
+      "audience": "https://api.example.test/api",
+      "tenant_claim": "tenant"
+    },
+    "token": {
+      "sub": "user-1",
+      "client_id": "app-1",
+      "scope": "booking.read",
+      "tenant": "hanbit",
+      "lifetime": 600
+    }
+  },
+  "cases": [
+    {
+      "name": "valid",
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "untrusted_issuer",
+      "claims": {
+        "iss": "https://evil.example"
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "untrusted_issuer"
+      }
+    },
+    {
+      "name": "issuer_with_trailing_slash",
+      "claims": {
+        "iss": "https://idp.example.test/"
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "untrusted_issuer"
+      }
+    },
+    {
+      "name": "wrong_audience",
+      "claims": {
+        "aud": "https://other.example.test/api"
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "audience"
+      }
+    },
+    {
+      "name": "audience_list",
+      "claims": {
+        "aud": [
+          "https://api.example.test/api"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "audience"
+      }
+    },
+    {
+      "name": "audience_override_matches",
+      "audience": "https://mcp.example.test/mcp",
+      "claims": {
+        "aud": "https://mcp.example.test/mcp"
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "audience_override_refuses_issuer_default",
+      "audience": "https://mcp.example.test/mcp",
+      "expect": {
+        "accepted": false,
+        "reason": "audience"
+      }
+    },
+    {
+      "name": "expired_past_leeway",
+      "advance": 631,
+      "expect": {
+        "accepted": false,
+        "reason": "expired"
+      }
+    },
+    {
+      "name": "expired_within_leeway",
+      "advance": 629,
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "nbf_in_future",
+      "claims": {
+        "nbf": 1772355631
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "not_yet_valid"
+      }
+    },
+    {
+      "name": "nbf_within_leeway",
+      "claims": {
+        "nbf": 1772355629
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "nbf_not_number",
+      "claims": {
+        "nbf": "soon"
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "claims"
+      }
+    },
+    {
+      "name": "typ_missing",
+      "typ": null,
+      "expect": {
+        "accepted": false,
+        "reason": "typ"
+      }
+    },
+    {
+      "name": "typ_jwt_like_id_token",
+      "typ": "JWT",
+      "expect": {
+        "accepted": false,
+        "reason": "typ"
+      }
+    },
+    {
+      "name": "typ_application_at_jwt",
+      "typ": "application/at+jwt",
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "alg_hs256",
+      "sign": "hs256",
+      "expect": {
+        "accepted": false,
+        "reason": "alg"
+      }
+    },
+    {
+      "name": "alg_none",
+      "sign": "none",
+      "expect": {
+        "accepted": false,
+        "reason": "alg"
+      }
+    },
+    {
+      "name": "unknown_kid",
+      "sign": "other_key",
+      "expect": {
+        "accepted": false,
+        "reason": "unknown_kid"
+      }
+    },
+    {
+      "name": "payload_tampered",
+      "sign": "tamper_payload",
+      "expect": {
+        "accepted": false,
+        "reason": "signature"
+      }
+    },
+    {
+      "name": "missing_jti",
+      "claims": {
+        "jti": null
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "claims"
+      }
+    },
+    {
+      "name": "missing_client_id",
+      "claims": {
+        "client_id": null
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "claims"
+      }
+    },
+    {
+      "name": "scope_not_string",
+      "claims": {
+        "scope": [
+          "booking.read"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "claims"
+      }
+    },
+    {
+      "name": "exp_boolean",
+      "claims": {
+        "exp": true
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "claims"
+      }
+    },
+    {
+      "name": "tenant_not_string",
+      "claims": {
+        "tenant": 7
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "claims"
+      }
+    },
+    {
+      "name": "not_a_jwt",
+      "sign": "garbage",
+      "expect": {
+        "accepted": false,
+        "reason": "malformed"
+      }
+    },
+    {
+      "name": "rotated_key_refetched",
+      "rotate_after_warmup": true,
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "jwks_down_keeps_cached_key",
+      "jwks_down_after_warmup": true,
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "jwks_down_unknown_kid",
+      "jwks_down_after_warmup": true,
+      "sign": "other_key",
+      "expect": {
+        "accepted": false,
+        "reason": "unknown_kid"
+      }
+    }
+  ],
+  "runner": "매 사례: 고정 시계, 정상 토큰 하나로 JWKS 를 미리 받는다(warmup) → rotate_after_warmup 이면 키 회전 → jwks_down_after_warmup 이면 JWKS 를 내리고 601초 흐름(캐시 만료) → 토큰 발급(claims 덮어쓰기, null 은 지움; typ null 은 헤더 없음) → advance 초 흐름 → audience 를 주면 그것으로 검증. sign: hs256·none·other_key(JWKS 에 없는 키)·tamper_payload(서명 뒤 본문 바꿈)·garbage. 고정 시계는 2026-03-01T09:00:00Z(1772355600)."
+}

@@ -1,0 +1,20 @@
+{
+  "source": "https://developers.kakao.com/docs/latest/ko/kakaologin/rest-api#req-user-info",
+  "note": "id·email·nickname 은 가짜 제공자가 사용자마다 바꾼다. 이름은 가상 값",
+  "status": 200,
+  "body": {
+    "id": 123456789,
+    "connected_at": "2022-04-11T01:45:28Z",
+    "kakao_account": {
+      "profile_nickname_needs_agreement": false,
+      "profile": {
+        "nickname": "가상 사용자",
+        "is_default_nickname": false
+      },
+      "email_needs_agreement": false,
+      "is_email_valid": true,
+      "is_email_verified": true,
+      "email": "sample@sample.com"
+    }
+  }
+}

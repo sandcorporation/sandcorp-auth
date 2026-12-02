@@ -1,0 +1,19 @@
+{
+  "source": "https://developers.naver.com/docs/login/profile/profile.md",
+  "note": "response.id·email·nickname 은 가짜 제공자가 사용자마다 바꾼다. 이름은 가상 값",
+  "status": 200,
+  "body": {
+    "resultcode": "00",
+    "message": "success",
+    "response": {
+      "email": "openapi@naver.com",
+      "nickname": "OpenAPI",
+      "profile_image": "https://ssl.pstatic.net/static/pwe/address/nodata_33x33.gif",
+      "age": "40-49",
+      "gender": "F",
+      "id": "32742776",
+      "name": "가상 사용자",
+      "birthday": "10-01"
+    }
+  }
+}

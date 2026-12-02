@@ -1,0 +1,298 @@
+{
+  "vector": "auth/authorization",
+  "spec": "spec/modules/auth.md#인가-서버",
+  "description": "인가 코드 + PKCE + resource 결속 — 받음과 단계별 거부(OAuth 오류 코드)",
+  "runner": {
+    "order": "authorize(로그인·동의 끝난 사용자) → token → (refresh 가 있으면) refresh",
+    "authorize": "fixtures.authorize 덮어쓰기(null 은 지움)",
+    "token": "fixtures.token 덮어쓰기. code 는 authorize 가 준 값",
+    "repeat_token": "같은 token 요청을 두 번 — 기대값은 두 번째",
+    "refresh": "grant_type=refresh_token 요청 덮어쓰기(client_id·resource·refresh_token 은 fixtures 와 앞 응답)",
+    "reuse_refresh": "한 번 회전한 뒤 옛 리프레시 토큰을 다시 낸다",
+    "expect": "stage 는 기대값을 보는 단계. authorize 의 redirect=true 는 redirect_uri 로 302 하고 오류는 질의 `error`, false 는 본문 JSON 의 `error`"
+  },
+  "fixtures": {
+    "resources": [
+      "https://api.academy.test/api",
+      "https://api.academy.test/mcp"
+    ],
+    "clients": [
+      {
+        "client_id": "academy-app",
+        "type": "public",
+        "redirect_uris": [
+          "https://app.academy.test/callback"
+        ],
+        "allowed_scopes": [
+          "booking.read"
+        ],
+        "first_party": true
+      },
+      {
+        "client_id": "other-app",
+        "type": "public",
+        "redirect_uris": [
+          "https://app.academy.test/callback"
+        ],
+        "allowed_scopes": [
+          "booking.read"
+        ],
+        "first_party": true
+      }
+    ],
+    "verifier": "vector-verifier-0123456789abcdefghijklmnopqrstuvwxyz",
+    "authorize": {
+      "response_type": "code",
+      "client_id": "academy-app",
+      "redirect_uri": "https://app.academy.test/callback",
+      "scope": "openid booking.read",
+      "state": "st-1",
+      "resource": "https://api.academy.test/api",
+      "code_challenge_method": "S256",
+      "code_challenge": "S256(verifier)"
+    },
+    "token": {
+      "grant_type": "authorization_code",
+      "client_id": "academy-app",
+      "redirect_uri": "https://app.academy.test/callback",
+      "resource": "https://api.academy.test/api",
+      "code_verifier": "verifier"
+    }
+  },
+  "cases": [
+    {
+      "name": "code_flow_succeeds",
+      "expect": {
+        "stage": "token",
+        "status": 200,
+        "error": null,
+        "redirect": false
+      }
+    },
+    {
+      "name": "authorize_without_pkce",
+      "authorize": {
+        "code_challenge": null,
+        "code_challenge_method": null
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 302,
+        "error": "invalid_request",
+        "redirect": true
+      }
+    },
+    {
+      "name": "authorize_plain_pkce",
+      "authorize": {
+        "code_challenge_method": "plain",
+        "code_challenge": "vector-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 302,
+        "error": "invalid_request",
+        "redirect": true
+      }
+    },
+    {
+      "name": "authorize_pkce_method_missing",
+      "authorize": {
+        "code_challenge_method": null
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 302,
+        "error": "invalid_request",
+        "redirect": true
+      }
+    },
+    {
+      "name": "authorize_unknown_redirect_uri",
+      "authorize": {
+        "redirect_uri": "https://evil.test/callback"
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 400,
+        "error": "invalid_request",
+        "redirect": false
+      }
+    },
+    {
+      "name": "authorize_unknown_client",
+      "authorize": {
+        "client_id": "nobody"
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 400,
+        "error": "invalid_client",
+        "redirect": false
+      }
+    },
+    {
+      "name": "authorize_without_resource",
+      "authorize": {
+        "resource": null
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 302,
+        "error": "invalid_target",
+        "redirect": true
+      }
+    },
+    {
+      "name": "authorize_unregistered_resource",
+      "authorize": {
+        "resource": "https://other.test/api"
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 302,
+        "error": "invalid_target",
+        "redirect": true
+      }
+    },
+    {
+      "name": "authorize_scope_outside_client",
+      "authorize": {
+        "scope": "booking.read booking.delete"
+      },
+      "expect": {
+        "stage": "authorize",
+        "status": 302,
+        "error": "invalid_scope",
+        "redirect": true
+      }
+    },
+    {
+      "name": "token_resource_differs",
+      "token": {
+        "resource": "https://api.academy.test/mcp"
+      },
+      "expect": {
+        "stage": "token",
+        "status": 400,
+        "error": "invalid_target",
+        "redirect": false
+      }
+    },
+    {
+      "name": "token_without_resource",
+      "token": {
+        "resource": null
+      },
+      "expect": {
+        "stage": "token",
+        "status": 400,
+        "error": "invalid_target",
+        "redirect": false
+      }
+    },
+    {
+      "name": "token_redirect_uri_differs",
+      "token": {
+        "redirect_uri": "https://app.academy.test/other"
+      },
+      "expect": {
+        "stage": "token",
+        "status": 400,
+        "error": "invalid_grant",
+        "redirect": false
+      }
+    },
+    {
+      "name": "token_wrong_verifier",
+      "token": {
+        "code_verifier": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "expect": {
+        "stage": "token",
+        "status": 400,
+        "error": "invalid_grant",
+        "redirect": false
+      }
+    },
+    {
+      "name": "token_missing_verifier",
+      "token": {
+        "code_verifier": null
+      },
+      "expect": {
+        "stage": "token",
+        "status": 400,
+        "error": "invalid_request",
+        "redirect": false
+      }
+    },
+    {
+      "name": "token_code_reused",
+      "repeat_token": true,
+      "expect": {
+        "stage": "token",
+        "status": 400,
+        "error": "invalid_grant",
+        "redirect": false
+      }
+    },
+    {
+      "name": "token_other_client",
+      "token": {
+        "client_id": "other-app"
+      },
+      "expect": {
+        "stage": "token",
+        "status": 400,
+        "error": "invalid_grant",
+        "redirect": false
+      }
+    },
+    {
+      "name": "refresh_rotates",
+      "refresh": {},
+      "expect": {
+        "stage": "refresh",
+        "status": 200,
+        "error": null,
+        "redirect": false
+      }
+    },
+    {
+      "name": "refresh_reused",
+      "refresh": {},
+      "reuse_refresh": true,
+      "expect": {
+        "stage": "refresh",
+        "status": 400,
+        "error": "invalid_grant",
+        "redirect": false
+      }
+    },
+    {
+      "name": "refresh_resource_differs",
+      "refresh": {
+        "resource": "https://api.academy.test/mcp"
+      },
+      "expect": {
+        "stage": "refresh",
+        "status": 400,
+        "error": "invalid_target",
+        "redirect": false
+      }
+    },
+    {
+      "name": "refresh_without_resource",
+      "refresh": {
+        "resource": null
+      },
+      "expect": {
+        "stage": "refresh",
+        "status": 400,
+        "error": "invalid_target",
+        "redirect": false
+      }
+    }
+  ]
+}

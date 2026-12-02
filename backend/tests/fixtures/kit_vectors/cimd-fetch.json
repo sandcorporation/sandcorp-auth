@@ -1,0 +1,430 @@
+{
+  "vector": "auth/cimd-fetch",
+  "spec": "spec/modules/auth.md#cimd",
+  "description": "CIMD 메타데이터 문서 받기 — SSRF 방어(주소·리다이렉트·크기·시간·형식)와 문서 검사. 관문으로 옮기며 바뀐 사례는 `expect` 에 새 결과, `was` 에 옮기기 전 결과와 까닭을 둔다",
+  "runner": {
+    "dns": "호스트 → IP 목록(null 이면 해석 실패). 적지 않은 호스트는 fixtures.dns",
+    "replies": "주소 → 응답 덮어쓰기. status·headers·seconds(그 응답에 걸린 시간)·timeout(연결 시간 초과)·pad_bytes(본문 뒤에 붙일 공백 수). 본문은 fixtures.document(+사례 document 덮어쓰기)",
+    "url": "받을 주소(기본 fixtures.url)"
+  },
+  "fixtures": {
+    "url": "https://client.example/oauth/metadata",
+    "dns": {
+      "client.example": [
+        "93.184.215.14"
+      ]
+    },
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "max-age=300"
+    },
+    "document": {
+      "client_id": "https://client.example/oauth/metadata",
+      "client_name": "가상 클라이언트",
+      "redirect_uris": [
+        "https://client.example/callback"
+      ],
+      "grant_types": [
+        "authorization_code",
+        "refresh_token"
+      ],
+      "response_types": [
+        "code"
+      ],
+      "token_endpoint_auth_method": "none"
+    }
+  },
+  "cases": [
+    {
+      "name": "accepts_public_document",
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "rejects_http_scheme",
+      "url": "http://client.example/oauth/metadata",
+      "expect": {
+        "accepted": false,
+        "reason": "url"
+      }
+    },
+    {
+      "name": "rejects_userinfo_in_url",
+      "url": "https://user:pw@client.example/oauth/metadata",
+      "expect": {
+        "accepted": false,
+        "reason": "url"
+      }
+    },
+    {
+      "name": "rejects_dns_failure",
+      "dns": {
+        "client.example": null
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "dns"
+      }
+    },
+    {
+      "name": "rejects_private_10",
+      "dns": {
+        "client.example": [
+          "10.0.0.5"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_private_192_168",
+      "dns": {
+        "client.example": [
+          "192.168.1.20"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_loopback",
+      "dns": {
+        "client.example": [
+          "127.0.0.1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_link_local_metadata_address",
+      "dns": {
+        "client.example": [
+          "169.254.169.254"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_cgnat",
+      "dns": {
+        "client.example": [
+          "100.64.0.1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_ipv6_loopback",
+      "dns": {
+        "client.example": [
+          "::1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_ipv6_ula",
+      "dns": {
+        "client.example": [
+          "fd00::1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_ipv6_link_local",
+      "dns": {
+        "client.example": [
+          "fe80::1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_ipv4_mapped_ipv6",
+      "dns": {
+        "client.example": [
+          "::ffff:93.184.215.14"
+        ]
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      },
+      "was": {
+        "expect": {
+          "accepted": false,
+          "reason": "address"
+        },
+        "why": "Y12 — 관문 public 규약(core.md 「안전한 외부 HTTP」): IPv4 매핑 주소는 IPv4 로 풀어 판정한다 — 공인 매핑은 통과, 사설·CGNAT·0.0.0.0 매핑은 아래 rejects_ipv4_mapped_* 로 거부. 이름은 옛 사례 그대로 둔다. PR 「명세와 다름」"
+      }
+    },
+    {
+      "name": "rejects_ipv4_mapped_private",
+      "dns": {
+        "client.example": [
+          "::ffff:10.0.0.1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_ipv4_mapped_cgnat",
+      "dns": {
+        "client.example": [
+          "::ffff:100.64.0.1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_ipv4_mapped_unspecified",
+      "dns": {
+        "client.example": [
+          "::ffff:0.0.0.0"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_unspecified",
+      "dns": {
+        "client.example": [
+          "0.0.0.0"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_any_private_in_answer",
+      "dns": {
+        "client.example": [
+          "93.184.215.14",
+          "10.0.0.1"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "rejects_redirect_to_private",
+      "dns": {
+        "internal.example": [
+          "192.168.0.10"
+        ]
+      },
+      "replies": {
+        "https://client.example/oauth/metadata": {
+          "status": 302,
+          "headers": {
+            "Location": "https://internal.example/meta"
+          }
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "address"
+      }
+    },
+    {
+      "name": "follows_public_redirect",
+      "dns": {
+        "cdn.example": [
+          "93.184.215.15"
+        ]
+      },
+      "replies": {
+        "https://client.example/oauth/metadata": {
+          "status": 301,
+          "headers": {
+            "Location": "https://cdn.example/meta"
+          }
+        },
+        "https://cdn.example/meta": {
+          "status": 200
+        }
+      },
+      "expect": {
+        "accepted": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "rejects_fourth_redirect",
+      "dns": {
+        "cdn.example": [
+          "93.184.215.15"
+        ]
+      },
+      "replies": {
+        "https://client.example/oauth/metadata": {
+          "status": 302,
+          "headers": {
+            "Location": "https://cdn.example/1"
+          }
+        },
+        "https://cdn.example/1": {
+          "status": 302,
+          "headers": {
+            "Location": "https://cdn.example/2"
+          }
+        },
+        "https://cdn.example/2": {
+          "status": 302,
+          "headers": {
+            "Location": "https://cdn.example/3"
+          }
+        },
+        "https://cdn.example/3": {
+          "status": 302,
+          "headers": {
+            "Location": "https://cdn.example/4"
+          }
+        },
+        "https://cdn.example/4": {
+          "status": 200
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "redirects"
+      }
+    },
+    {
+      "name": "rejects_body_over_64kb",
+      "replies": {
+        "https://client.example/oauth/metadata": {
+          "status": 200,
+          "pad_bytes": 65536
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "too_large"
+      }
+    },
+    {
+      "name": "rejects_over_5_seconds",
+      "replies": {
+        "https://client.example/oauth/metadata": {
+          "status": 200,
+          "seconds": 5.5
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "timeout"
+      }
+    },
+    {
+      "name": "rejects_connect_timeout",
+      "replies": {
+        "https://client.example/oauth/metadata": {
+          "status": 200,
+          "timeout": true
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "timeout"
+      }
+    },
+    {
+      "name": "rejects_html",
+      "replies": {
+        "https://client.example/oauth/metadata": {
+          "status": 200,
+          "headers": {
+            "Content-Type": "text/html"
+          }
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "content_type"
+      }
+    },
+    {
+      "name": "rejects_not_found",
+      "replies": {
+        "https://client.example/oauth/metadata": {
+          "status": 404
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "status"
+      }
+    },
+    {
+      "name": "rejects_client_id_mismatch",
+      "document": {
+        "client_id": "https://other.example/meta"
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "client_id"
+      }
+    },
+    {
+      "name": "rejects_http_redirect_uri",
+      "document": {
+        "redirect_uris": [
+          "http://client.example/cb"
+        ]
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "redirect_uris"
+      }
+    },
+    {
+      "name": "rejects_secret_auth_method",
+      "document": {
+        "token_endpoint_auth_method": "client_secret_basic"
+      },
+      "expect": {
+        "accepted": false,
+        "reason": "auth_method"
+      }
+    }
+  ]
+}
