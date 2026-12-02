@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     # sandcorp-kit (#164): core only — the auth server itself (tokens, accounts, throttling)
     # stays this app's own. Single-tenant: one `default` tenant row, created on migrate.
     "sandcorp_kit.core",
+    "sandcorp_kit.jobs",  # after core; its runner is a step of `kit_worker` (#167)
     "core",
     "accounts",
     "oauth",
