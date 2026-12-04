@@ -25,6 +25,8 @@ dev = [
     "mypy>=2.4.0",
     "pytest>=9.1.1",
     "pytest-django>=4.14.0",
+    "pytest-random-order>=1.2.0",
+    "pytest-timeout>=2.4.0",
     "ruff>=0.17.1",
     "types-qrcode>=8.2.0.20260518",
 ]
@@ -47,6 +49,8 @@ select = ["E", "F", "W", "I", "B", "UP", "DJ", "SIM"]
 DJANGO_SETTINGS_MODULE = "config.test_settings"
 testpaths = ["tests"]
 addopts = "-q"
+# 시험 하나 10초 한도(E1). 느린 시험은 CPU 한도(TEST_CPU_LIMIT)가 먼저 잡는다 — 이건 멈춘 시험(교착·무한 대기)을 끊는 안전망.
+timeout = 10
 filterwarnings = ["ignore:No directory at:UserWarning"]
 
 [tool.mypy]
