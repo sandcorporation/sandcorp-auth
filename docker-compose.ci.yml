@@ -1,0 +1,17 @@
+# CI 전용 덮어쓰기: 시험 DB는 내구성이 필요 없으니 자료 폴더를 메모리(tmpfs)에 두고 디스크 동기화를 끈다(#199).
+#   docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --wait db
+# 로컬 `make db`는 이 파일을 쓰지 않는다(볼륨을 유지해 개발 데이터를 남긴다).
+services:
+  db:
+    command: !override
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_as_cs
+      - --skip-log-bin
+      - --performance-schema=OFF
+      - --innodb-flush-log-at-trx-commit=0
+      - --innodb-doublewrite=OFF
+      - --skip-name-resolve
+    volumes: !override
+      - ./deploy/mysql/dev-init.sql:/docker-entrypoint-initdb.d/dev-init.sql:ro
+    tmpfs:
+      - /var/lib/mysql
