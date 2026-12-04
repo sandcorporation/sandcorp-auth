@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # One image: Django static files (admin) are collected at build time and served by whitenoise.
 # Production linux/arm64 images are built and published by GitHub Actions; Jenkins deployment only pulls them. Also builds on x86 for local checks.
 
