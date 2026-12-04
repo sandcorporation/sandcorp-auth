@@ -437,8 +437,9 @@ def pytest_configure(config: pytest.Config) -> None:
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """`transaction=True` 시험은 늘 맨 뒤로.
 
-    끝난 뒤 마이그레이션이 넣은 자료(Resource 등)가 비므로 뒤에 일반 시험이 오면 안 된다. pytest-django가 이 순서를
-    만들지만 `--random-order`(E2)가 섞은 뒤라 다시 세운다. 안정 정렬이라 묶음 안의 (무작위) 순서는 그대로다.
+    끝나면 마이그레이션이 넣은 자료(Resource 등)가 비어, 뒤에 일반 시험이 오면 안 된다.
+    pytest-django가 이 순서를 만들지만 `--random-order`(E2)가 섞은 뒤라 다시 세운다.
+    안정 정렬이라 묶음 안의 (무작위) 순서는 그대로다.
     """
 
     def transactional(item: pytest.Item) -> bool:
