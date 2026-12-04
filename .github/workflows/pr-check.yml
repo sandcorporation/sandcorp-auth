@@ -105,3 +105,12 @@ jobs:
       - name: 승격 스크립트 시험
         if: steps.plan.outputs.mode == 'full'
         run: bash scripts/ci/promote_test.sh
+      - name: 전체 통과 표시 (main push가 같은 트리를 건너뛰는 근거 — job의 steps API는 방금 끝난 실행엔 비어 있어 못 쓴다)
+        if: steps.plan.outputs.mode == 'full' && github.event_name == 'pull_request'
+        run: echo "${{ github.event.pull_request.head.sha }}" > full-pass.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.plan.outputs.mode == 'full' && github.event_name == 'pull_request'
+        with:
+          name: pr-check-full-pass
+          path: full-pass.txt
+          retention-days: 7
