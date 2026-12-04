@@ -28,7 +28,7 @@ case "$url" in
   */commits/*/pulls) echo "${FAKE_PR:-}" ;;
   */pulls/*) echo "${FAKE_HEAD:-}" ;;
   */workflows/pr-check.yml/runs*) echo "${FAKE_RUNS:-}" ;;
-  */actions/runs/*/jobs) echo "${FAKE_OK:-false}" ;;
+  */actions/runs/*/artifacts) echo "${FAKE_OK:-false}" ;;
 esac
 GH
 chmod +x "$tmp/bin/gh"
@@ -47,6 +47,6 @@ t "트리가 다름 → 돈다" 1 "$DIFF" "${ok[@]}"
 t "PR을 못 찾음 → 돈다" 1 "$SAME" FAKE_PR= FAKE_HEAD="$PRHEAD" FAKE_RUNS=100 FAKE_OK=true
 t "머리 sha가 PR 머리와 다름 → 돈다" 1 "$SAME" FAKE_PR=7 FAKE_HEAD=deadbeef FAKE_RUNS=100 FAKE_OK=true
 t "성공한 실행 없음 → 돈다" 1 "$SAME" FAKE_PR=7 FAKE_HEAD="$PRHEAD" FAKE_RUNS= FAKE_OK=true
-t "시험 단계가 안 돈 실행(초안·문서만) → 돈다" 1 "$SAME" FAKE_PR=7 FAKE_HEAD="$PRHEAD" FAKE_RUNS=100 FAKE_OK=false
+t "전체 통과 artifact 없는 실행(초안·문서만) → 돈다" 1 "$SAME" FAKE_PR=7 FAKE_HEAD="$PRHEAD" FAKE_RUNS=100 FAKE_OK=false
 echo "already_checked_test: 통과 $pass, 실패 $fail"
 [ "$fail" = 0 ]
