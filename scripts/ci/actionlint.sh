@@ -18,4 +18,5 @@ if [ ! -x "$dir/actionlint" ]; then
   echo "$sum  $tgz" | sha256sum -c --quiet - || { echo "actionlint: sha256 불일치" >&2; rm -f "$tgz"; exit 1; }
   tar -xzf "$tgz" -C "$dir" actionlint
 fi
-"$dir/actionlint" -color
+# shellcheck(러너에 있고 로컬엔 없을 수 있다)는 끈다 — 같은 입력이 어디서나 같은 결과를 내게. 의도한 단어 분리($TESTS)·mode=done을 문서 오탐한다.
+"$dir/actionlint" -color -shellcheck=
