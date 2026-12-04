@@ -1,5 +1,5 @@
 # 한 줄 명령 모음. 자세한 것은 CLAUDE.md 「명령」 절.
-.PHONY: db test lint typecheck check authkit-test authkit-lint authkit-typecheck dev-backend dev-worker prod-local prod-local-down sync-design sync-kit-vectors
+.PHONY: db test lint ci-lint typecheck check authkit-test authkit-lint authkit-typecheck dev-backend dev-worker prod-local prod-local-down sync-design sync-kit-vectors
 
 db:  ## 로컬 시험·개발용 MySQL 26.10 (127.0.0.1:15444, 프로젝트 sandcorp-auth-dev)
 	# --no-recreate: 워크트리마다 init SQL 마운트 경로가 달라 공용 컨테이너를 다시 만들지 않게.
@@ -11,8 +11,15 @@ export TEST_CPU_LIMIT
 test: db authkit-test
 	cd backend && uv run pytest
 
-lint: authkit-lint
+lint: authkit-lint ci-lint
 	cd backend && uv run ruff format --check . && uv run ruff check .
+
+# CI 설정·시험 코드 정적 검사(#205): 고정 대기(C1)·실제 시계(C4)·잡 timeout(E4)·시험 쪼개기 금지(F6). 의존성 없는 python3.
+ci-lint:
+	python3 scripts/ci/check_tests.py waits
+	python3 scripts/ci/check_tests.py clock
+	python3 scripts/ci/check_timeouts.py
+	python3 scripts/ci/split_lint.py
 
 typecheck: authkit-typecheck
 	cd backend && uv run mypy .
