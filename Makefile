@@ -1,5 +1,5 @@
 # 한 줄 명령 모음. 자세한 것은 CLAUDE.md 「명령」 절.
-.PHONY: db test lint ci-lint workflow-lint typecheck check authkit-test authkit-lint authkit-typecheck dev-backend dev-worker prod-local prod-local-down sync-design sync-kit-vectors
+.PHONY: db test lint ci-lint workflow-lint migrations-check typecheck check authkit-test authkit-lint authkit-typecheck dev-backend dev-worker prod-local prod-local-down sync-design sync-kit-vectors
 
 db:  ## 로컬 시험·개발용 MySQL 26.10 (127.0.0.1:15444, 프로젝트 sandcorp-auth-dev)
 	# --no-recreate: 워크트리마다 init SQL 마운트 경로가 달라 공용 컨테이너를 다시 만들지 않게.
@@ -21,6 +21,10 @@ ci-lint:
 	python3 scripts/ci/check_tests.py clock
 	python3 scripts/ci/check_timeouts.py
 	python3 scripts/ci/split_lint.py
+
+# 마이그레이션 누락·충돌 검사(F7, #205): 모델이 바뀌었는데 마이그레이션이 없거나 갈래가 둘이면 실패.
+migrations-check:
+	cd backend && DJANGO_SETTINGS_MODULE=config.test_settings DB_PORT=$${DB_PORT:-15444} uv run python manage.py makemigrations --check --dry-run
 
 # 워크플로 파일 검사(F9, #205). 고정 판 actionlint를 받아 쓴다(Linux). CI는 ci_static.sh가 시험과 겹쳐 돌린다.
 workflow-lint:
