@@ -29,6 +29,8 @@ jobs:
     uses: ./.github/workflows/pr-check.yml
     permissions:
       contents: read
+      actions: read # 같은 트리가 PR 검사를 이미 통과했는지(#199)
+      pull-requests: read
 
   image:
     uses: ./.github/workflows/image.yml

@@ -1,17 +1,23 @@
 # PR 검사: 린트·타입·시험(백엔드 + sandcorp-authkit). GitHub 호스팅 실행기만 쓰고 비밀값은 쓰지 않는다.
 # main push에서는 release.yml이 이 워크플로를 workflow_call로 불러 같은 검사를 돌린다(#84) — 통과해야 이미지·승격으로 간다.
 # 그때 github.event_name은 부른 쪽의 push라 uv 캐시는 main에서만 저장된다.
+# 초안 PR은 가벼운 칸(린트·타입·바뀐 시험 파일)만, ready_for_review에서 전체. 필수 컨텍스트 check는 어느 경우에도 결과를 낸다(#199).
+# main push는 같은 트리가 PR 검사를 이미 통과했으면 무거운 단계를 건너뛴다(scripts/ci/already_checked.sh).
 # 보안 규칙: pull_request_target 금지, self-hosted 금지, 최소 권한.
 name: pr-check
 
 on:
   pull_request:
+    # ready_for_review: 초안에서 가벼운 칸만 돈 PR이 준비되면 전체를 돈다(#199).
+    types: [opened, synchronize, reopened, ready_for_review]
     # staging 대상 PR은 제외 — 기능을 staging에 모은 뒤 main PR에서 전체 검사한다(#104).
     branches-ignore: [staging]
   workflow_call:
 
 permissions:
   contents: read
+  actions: read # main push: 같은 내용이 PR 검사를 이미 통과했는지 본다(#199)
+  pull-requests: read
 
 concurrency:
   # PR은 번호마다 새 push가 옛 실행을 끊는다. main(workflow_call)은 커밋마다 따로 — 끊기면 그 sha의 승격 실행이 취소로 끝난다.
@@ -21,32 +27,49 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 3 # 실측: PR 전체 실행 약 2분(#199)
     env:
       TEST_CPU_LIMIT: "0" # 공유 실행기는 CPU 초가 부푼다 — 시험 시간 한도 훅은 로컬 전용
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2 # pull_request의 병합 커밋과 그 첫 부모(base) — 바뀐 파일 목록용
-      - name: 계획 — 문서만 바뀐 PR이면 무거운 단계를 건너뛴다 (pull_request에서만; main push·workflow_call은 늘 전체)
+      - name: 계획 — 모드 docs(문서만 PR), light(초안 PR, 린트·타입·바뀐 시험 파일만), full(그 밖 전부), done(main push인데 같은 내용이 PR 검사를 이미 통과)
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          docs_only=false
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          mode=full
+          tests=""
+          if [ "$EVENT" = "pull_request" ]; then
             if git diff --name-only --no-renames HEAD^1 HEAD | bash scripts/ci/docs_only.sh; then
-              docs_only=true
+              mode=docs
+            elif [ "$DRAFT" = "true" ]; then
+              mode=light
+              tests=$(git diff --name-only --no-renames --diff-filter=d HEAD^1 HEAD | grep -E '^backend/tests/test_[^/]+\.py$' | sed 's#^backend/##' | tr '\n' ' ' || true)
+            fi
+          elif [ "$EVENT" = "push" ]; then
+            # 판정 못 하면 돌린다 — 스크립트는 건너뛸 때만 0
+            if bash scripts/ci/already_checked.sh "$GITHUB_SHA"; then
+              mode=done
             fi
           fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "docs_only=$docs_only"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          echo "mode=$mode tests=$tests"
       - name: 판정 스크립트 시험
-        run: bash scripts/ci/docs_only_test.sh
+        run: |
+          bash scripts/ci/docs_only_test.sh
+          bash scripts/ci/already_checked_test.sh
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        if: steps.plan.outputs.docs_only != 'true'
+        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
         with:
           python-version: "3.14"
       - name: uv 설치 (의존성 캐시는 main push 실행이 저장하고 PR은 복원한다)
-        if: steps.plan.outputs.docs_only != 'true'
+        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.12.9"
@@ -55,25 +78,30 @@ jobs:
           cache-dependency-glob: |
             backend/uv.lock
             clients/python/uv.lock
-      - name: MySQL 띄우기 (docker-compose.yml의 db, 127.0.0.1:15444)
-        if: steps.plan.outputs.docs_only != 'true'
-        run: docker compose up -d --wait db
+      - name: MySQL 띄우기 (docker-compose.yml의 db에 CI 덮어쓰기 — 자료 폴더 tmpfs, 127.0.0.1:15444)
+        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --wait db
       - name: 의존성
-        if: steps.plan.outputs.docs_only != 'true'
+        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config default-libmysqlclient-dev
           (cd backend && uv sync --frozen)
           (cd clients/python && uv sync --frozen)
       - name: 린트
-        if: steps.plan.outputs.docs_only != 'true'
+        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
         run: make lint
       - name: 타입
-        if: steps.plan.outputs.docs_only != 'true'
+        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
         run: make typecheck
+      - name: 시험 (초안은 바뀐 시험 파일만)
+        if: steps.plan.outputs.mode == 'light' && steps.plan.outputs.tests != ''
+        env:
+          TESTS: ${{ steps.plan.outputs.tests }}
+        run: cd backend && uv run pytest $TESTS
       - name: 시험
-        if: steps.plan.outputs.docs_only != 'true'
+        if: steps.plan.outputs.mode == 'full'
         run: make test
       - name: 승격 스크립트 시험
-        if: steps.plan.outputs.docs_only != 'true'
+        if: steps.plan.outputs.mode == 'full'
         run: bash scripts/ci/promote_test.sh
