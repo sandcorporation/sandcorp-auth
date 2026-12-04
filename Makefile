@@ -21,6 +21,7 @@ ci-lint:
 	python3 scripts/ci/check_tests.py clock
 	python3 scripts/ci/check_timeouts.py
 	python3 scripts/ci/split_lint.py
+	bash scripts/ci/pinned_images.sh
 
 # 마이그레이션 누락·충돌 검사(F7, #205): 모델이 바뀌었는데 마이그레이션이 없거나 갈래가 둘이면 실패.
 migrations-check:

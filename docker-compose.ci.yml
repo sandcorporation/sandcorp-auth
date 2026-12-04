@@ -1,11 +1,8 @@
 # CI 전용 덮어쓰기: 시험 DB는 내구성이 필요 없으니 자료 폴더를 메모리(tmpfs)에 두고 디스크 동기화를 끈다(#199).
 #   docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --wait db
 # 로컬 `make db`는 이 파일을 쓰지 않는다(볼륨을 유지해 개발 데이터를 남긴다).
-# 이미지는 Docker Hub 대신 AWS 공개 미러(같은 내용, 같은 digest)에서 받고 digest로 고정한다(B10) —
-# Docker Hub 요청 한도·태그 이동에 CI가 흔들리지 않게. 올릴 때는 docker-compose.yml의 mysql 태그와 같은 판의 digest로 함께 바꾼다.
 services:
   db:
-    image: public.ecr.aws/docker/library/mysql:26.10.0@sha256:144d9b5b956be348519c6f034d80eb62757c737a5b8991fb4e49bb941b28939d
     command: !override
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_as_cs
