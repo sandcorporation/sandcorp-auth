@@ -426,6 +426,32 @@ def _google_key() -> RSAPrivateKey:
     return _GOOGLE_KEYS[0]
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """transaction=True 시험 뒤의 flush를 쓴 표만 비우는 것으로 바꾼다(A7, tests/fast_flush.py)."""
+    from tests import fast_flush
+
+    fast_flush.install()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _warm_up_before_any_test() -> None:
+    """첫 시험이 처음 치르는 비용을 시험 본문(CPU 한도)이 아니라 준비 단계에서 치른다.
+
+    A6 URLconf: 첫 요청의 URL 해석·뷰 import. A9 무거운 준비: 시험용 RSA 키 생성(0.1~0.5초)과
+    OAuth 서버·서명·TOTP·QR 모듈 import(첫 요청에서 늦게 들어온다).
+    """
+    from django.urls import get_resolver
+
+    assert get_resolver().url_patterns
+    _google_key()
+    import authlib.integrations.django_oauth2  # noqa: F401
+    import qrcode  # noqa: F401
+
+    import oauth.views  # noqa: F401
+    import services.oidc  # noqa: F401
+    import services.totp  # noqa: F401
+
+
 @pytest.fixture(autouse=True)
 def fake_providers() -> Iterator[FakeProviders]:
     """Every test talks to fake Google/Kakao/GitHub (never the real ones)."""
