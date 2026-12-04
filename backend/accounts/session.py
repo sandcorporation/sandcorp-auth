@@ -6,6 +6,7 @@ session passed password + TOTP is `services.step_up.has_strong_auth`.
 """
 
 import inspect
+import unicodedata
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
@@ -61,9 +62,16 @@ def pending_user(request: HttpRequest) -> User | None:
     return User.objects.filter(pk=user_id, is_active=True).first()
 
 
+# Control (Cc), format (Cf), surrogate/private/unassigned (Cs, Co, Cn), line/paragraph separators.
+_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+
+
 def safe_next(request: HttpRequest, candidate: str | None) -> str | None:
     """`candidate` if it is a relative path on this host, else None."""
     if not candidate or not candidate.startswith("/") or candidate.startswith("//"):
+        return None
+    # On top of Django's check: no backslash and no control/format character anywhere.
+    if "\\" in candidate or any(unicodedata.category(ch) in _UNSAFE_CATEGORIES for ch in candidate):
         return None
     if not url_has_allowed_host_and_scheme(
         candidate, allowed_hosts={request.get_host()}, require_https=request.is_secure()
