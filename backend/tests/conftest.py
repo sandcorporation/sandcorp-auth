@@ -433,6 +433,41 @@ def pytest_configure(config: pytest.Config) -> None:
     fast_flush.install()
 
 
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", ""}  # noqa: S104
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_outside_network() -> Iterator[None]:
+    """시험 바깥 망 차단(A12): 이름 해석과 연결은 이 컴퓨터(DB·시험 서버)만 된다.
+
+    외부 호출은 서비스 경계의 가짜(`fake_http` 등)가 막는다. 그것을 지나쳐 진짜 소켓이 열리면
+    조용히 나가는 대신 시험이 실패한다.
+    """
+    import socket
+
+    real_getaddrinfo = socket.getaddrinfo
+    real_connect = socket.socket.connect
+
+    def getaddrinfo(host: object, *args: object, **kwargs: object) -> object:
+        name = host.decode() if isinstance(host, bytes) else host
+        if name is not None and name not in _LOCAL_HOSTS:
+            raise OSError(f"시험에서 바깥 이름 해석 금지: {name}")
+        return real_getaddrinfo(host, *args, **kwargs)  # type: ignore[arg-type]
+
+    def connect(self: socket.socket, address: object) -> None:
+        if isinstance(address, tuple) and str(address[0]) not in _LOCAL_HOSTS:
+            raise OSError(f"시험에서 바깥 연결 금지: {address[0]}")
+        real_connect(self, address)  # type: ignore[arg-type]
+
+    socket.getaddrinfo = getaddrinfo  # type: ignore[assignment]
+    socket.socket.connect = connect  # type: ignore[method-assign,assignment]
+    try:
+        yield
+    finally:
+        socket.getaddrinfo = real_getaddrinfo
+        socket.socket.connect = real_connect  # type: ignore[method-assign]
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """`transaction=True` 시험은 늘 맨 뒤로.
