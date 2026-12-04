@@ -433,6 +433,21 @@ def pytest_configure(config: pytest.Config) -> None:
     fast_flush.install()
 
 
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """`transaction=True` 시험은 늘 맨 뒤로.
+
+    끝난 뒤 마이그레이션이 넣은 자료(Resource 등)가 비므로 뒤에 일반 시험이 오면 안 된다. pytest-django가 이 순서를
+    만들지만 `--random-order`(E2)가 섞은 뒤라 다시 세운다. 안정 정렬이라 묶음 안의 (무작위) 순서는 그대로다.
+    """
+
+    def transactional(item: pytest.Item) -> bool:
+        marker = item.get_closest_marker("django_db")
+        return bool(marker and marker.kwargs.get("transaction"))
+
+    items.sort(key=transactional)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _warm_up_before_any_test() -> None:
     """첫 시험이 처음 치르는 비용을 시험 본문(CPU 한도)이 아니라 준비 단계에서 치른다.
