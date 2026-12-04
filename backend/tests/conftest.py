@@ -426,6 +426,83 @@ def _google_key() -> RSAPrivateKey:
     return _GOOGLE_KEYS[0]
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """transaction=True 시험 뒤의 flush를 쓴 표만 비우는 것으로 바꾼다(A7, tests/fast_flush.py)."""
+    from tests import fast_flush
+
+    fast_flush.install()
+
+
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", ""}  # noqa: S104
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_outside_network() -> Iterator[None]:
+    """시험 바깥 망 차단(A12): 이름 해석과 연결은 이 컴퓨터(DB·시험 서버)만 된다.
+
+    외부 호출은 서비스 경계의 가짜(`fake_http` 등)가 막는다. 그것을 지나쳐 진짜 소켓이 열리면
+    조용히 나가는 대신 시험이 실패한다.
+    """
+    import socket
+
+    real_getaddrinfo = socket.getaddrinfo
+    real_connect = socket.socket.connect
+
+    def getaddrinfo(host: object, *args: object, **kwargs: object) -> object:
+        name = host.decode() if isinstance(host, bytes) else host
+        if name is not None and name not in _LOCAL_HOSTS:
+            raise OSError(f"시험에서 바깥 이름 해석 금지: {name}")
+        return real_getaddrinfo(host, *args, **kwargs)  # type: ignore[arg-type]
+
+    def connect(self: socket.socket, address: object) -> None:
+        if isinstance(address, tuple) and str(address[0]) not in _LOCAL_HOSTS:
+            raise OSError(f"시험에서 바깥 연결 금지: {address[0]}")
+        real_connect(self, address)  # type: ignore[arg-type]
+
+    socket.getaddrinfo = getaddrinfo  # type: ignore[assignment]
+    socket.socket.connect = connect  # type: ignore[method-assign,assignment]
+    try:
+        yield
+    finally:
+        socket.getaddrinfo = real_getaddrinfo
+        socket.socket.connect = real_connect  # type: ignore[method-assign]
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """`transaction=True` 시험은 늘 맨 뒤로.
+
+    끝나면 마이그레이션이 넣은 자료(Resource 등)가 비어, 뒤에 일반 시험이 오면 안 된다.
+    pytest-django가 이 순서를 만들지만 `--random-order`(E2)가 섞은 뒤라 다시 세운다.
+    안정 정렬이라 묶음 안의 (무작위) 순서는 그대로다.
+    """
+
+    def transactional(item: pytest.Item) -> bool:
+        marker = item.get_closest_marker("django_db")
+        return bool(marker and marker.kwargs.get("transaction"))
+
+    items.sort(key=transactional)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _warm_up_before_any_test() -> None:
+    """첫 시험이 처음 치르는 비용을 시험 본문(CPU 한도)이 아니라 준비 단계에서 치른다.
+
+    A6 URLconf: 첫 요청의 URL 해석·뷰 import. A9 무거운 준비: 시험용 RSA 키 생성(0.1~0.5초)과
+    OAuth 서버·서명·TOTP·QR 모듈 import(첫 요청에서 늦게 들어온다).
+    """
+    from django.urls import get_resolver
+
+    assert get_resolver().url_patterns
+    _google_key()
+    import authlib.integrations.django_oauth2  # noqa: F401
+    import qrcode  # noqa: F401
+
+    import oauth.views  # noqa: F401
+    import services.oidc  # noqa: F401
+    import services.totp  # noqa: F401
+
+
 @pytest.fixture(autouse=True)
 def fake_providers() -> Iterator[FakeProviders]:
     """Every test talks to fake Google/Kakao/GitHub (never the real ones)."""

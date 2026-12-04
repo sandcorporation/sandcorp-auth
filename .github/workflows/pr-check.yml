@@ -3,6 +3,8 @@
 # 그때 github.event_name은 부른 쪽의 push라 uv 캐시는 main에서만 저장된다.
 # 초안 PR은 가벼운 칸(린트·타입·바뀐 시험 파일)만, ready_for_review에서 전체. 필수 컨텍스트 check는 어느 경우에도 결과를 낸다(#199).
 # main push는 같은 트리가 PR 검사를 이미 통과했으면 무거운 단계를 건너뛴다(scripts/ci/already_checked.sh).
+# 속도 기법(#205): DB·apt 배경 기동, 정적 검사를 시험과 겹쳐 돌림, 시험 DB 덤프·mypy 캐시(main 실행이 저장, PR은 복원만),
+# 시험 CPU 한도 켬, --assert=plain·무작위 순서, junit 요약. 목록·근거는 PR #205 본문의 대조표.
 # 보안 규칙: pull_request_target 금지, self-hosted 금지, 최소 권한.
 name: pr-check
 
@@ -29,10 +31,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3 # 실측: PR 전체 실행 약 2분(#199)
     env:
-      TEST_CPU_LIMIT: "0" # 공유 실행기는 CPU 초가 부푼다 — 시험 시간 한도 훅은 로컬 전용
+      TEST_CPU_LIMIT: "1.0" # 시험 하나의 본문 CPU 한도(Makefile 기본과 같다). 넘으면 원인을 줄인다 — 한도를 늘리지 않는다
+      UV_NO_PROGRESS: "1"
     steps:
+      # 실험 갈래(exp/…)는 병합하지 않는다 — 필수 검사인 이 잡에서 막아 병합 규칙이 거절하게 한다. 갈래 이름은 env로만 넘긴다.
+      - name: 실험 갈래(exp/) 막기
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          case "$HEAD_REF" in
+            exp/*)
+              echo "::error title=실험 갈래::exp/ 갈래는 실험용이라 병합하지 않는다 — 운영에 들이기로 정해졌으면 평소 갈래에서 PR을 다시 낸다."
+              exit 1
+              ;;
+          esac
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false # F15: 이후 단계는 git 쓰기가 없다
           fetch-depth: 2 # pull_request의 병합 커밋과 그 첫 부모(base) — 바뀐 파일 목록용
       - name: 계획 — 모드 docs(문서만 PR), light(초안 PR, 린트·타입·바뀐 시험 파일만), full(그 밖 전부), done(main push인데 같은 내용이 PR 검사를 이미 통과)
         id: plan
@@ -60,16 +76,71 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "tests=$tests" >> "$GITHUB_OUTPUT"
           echo "mode=$mode tests=$tests"
-      - name: 판정 스크립트 시험
+      - name: CI 스크립트 시험
         run: |
           bash scripts/ci/docs_only_test.sh
           bash scripts/ci/already_checked_test.sh
+          bash scripts/ci/check_tests_test.sh
+          bash scripts/ci/check_timeouts_test.sh
+          bash scripts/ci/split_lint_test.sh
+          bash scripts/ci/image_content_test.sh
+      # B1·A3·B4: 시험 DB 덤프(마이그레이션까지 적용)와 mypy 캐시. main push 실행이 저장하고 PR은 복원만 한다.
+      - name: 시험 DB 덤프 캐시 복원
+        id: tpl
+        if: steps.plan.outputs.mode != 'docs'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/test-db
+          key: test-db-${{ hashFiles('backend/**/migrations/*.py', 'backend/uv.lock', 'backend/config/*settings.py', 'scripts/ci/test_db.sh', 'docker-compose.ci.yml') }}
+      - name: mypy 캐시 복원
+        id: mypy
+        if: steps.plan.outputs.mode != 'docs'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            backend/.mypy_cache
+            clients/python/.mypy_cache
+          key: mypy-${{ hashFiles('backend/uv.lock', 'clients/python/uv.lock') }}
+          restore-keys: mypy-
+      # 환경(DB·의존성)이 필요한가: light·full이면 늘. main push가 건너뛰는 실행(done)이어도 캐시가 비었으면 한 번 채운다 —
+      # 아니면 매번 건너뛰어 main에 캐시가 영영 안 생긴다.
+      - name: 환경 필요 여부
+        id: env
+        env:
+          MODE: ${{ steps.plan.outputs.mode }}
+          EVENT: ${{ github.event_name }}
+          TPL_HIT: ${{ steps.tpl.outputs.cache-hit }}
+          MYPY_HIT: ${{ steps.mypy.outputs.cache-hit }}
+        run: |
+          on=false
+          case "$MODE" in
+            light | full) on=true ;;
+            done) [ "$EVENT" = push ] && { [ "$TPL_HIT" != true ] || [ "$MYPY_HIT" != true ]; } && on=true ;;
+          esac
+          echo "on=$on" >> "$GITHUB_OUTPUT"
+      # A2·B9: DB 기동(이미지 받기 포함)과 apt 설치는 배경으로 띄워 setup-python·uv 설치·authkit 동기화와 겹친다.
+      # 끝나길 기다리는 자리는 아래 「배경 작업 기다리기」.
+      - name: 배경 시작 — MySQL(자료 폴더 tmpfs, 127.0.0.1:15444)·apt
+        if: steps.env.outputs.on == 'true'
+        run: |
+          (
+            docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --wait db > "$RUNNER_TEMP/db.log" 2>&1
+            echo $? > "$RUNNER_TEMP/db.status"
+          ) > /dev/null 2>&1 &
+          (
+            # B12: 러너 이미지에 이미 있으면 apt를 부르지 않고, 없을 때도 install 먼저(update는 실패했을 때만)
+            { dpkg -s pkg-config default-libmysqlclient-dev > /dev/null 2>&1 \
+              || sudo apt-get install -y -q --no-install-recommends pkg-config default-libmysqlclient-dev \
+              || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends pkg-config default-libmysqlclient-dev; }; } \
+              > "$RUNNER_TEMP/apt.log" 2>&1
+            echo $? > "$RUNNER_TEMP/apt.status"
+          ) > /dev/null 2>&1 &
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
+        if: steps.env.outputs.on == 'true'
         with:
           python-version: "3.14"
       - name: uv 설치 (의존성 캐시는 main push 실행이 저장하고 PR은 복원한다)
-        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
+        if: steps.env.outputs.on == 'true'
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.12.9"
@@ -78,30 +149,66 @@ jobs:
           cache-dependency-glob: |
             backend/uv.lock
             clients/python/uv.lock
-      - name: MySQL 띄우기 (docker-compose.yml의 db에 CI 덮어쓰기 — 자료 폴더 tmpfs, 127.0.0.1:15444)
-        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
-        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --wait db
-      - name: 의존성
-        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
+      - name: 의존성 — authkit (mysqlclient 없음, apt와 겹친다)
+        if: steps.env.outputs.on == 'true'
+        run: cd clients/python && uv sync --frozen
+      - name: 배경 작업 기다리기 — apt, MySQL
+        if: steps.env.outputs.on == 'true'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config default-libmysqlclient-dev
-          (cd backend && uv sync --frozen)
-          (cd clients/python && uv sync --frozen)
-      - name: 린트
-        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
-        run: make lint
-      - name: 타입
-        if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
+          wait_for() { # 이름 — 끝났다는 상태 파일을 폴링하고 실패면 로그를 찍는다
+            for _ in $(seq 600); do [ -f "$RUNNER_TEMP/$1.status" ] && break; sleep 0.1; done
+            [ "$(cat "$RUNNER_TEMP/$1.status" 2> /dev/null)" = 0 ] || { echo "::error::$1 실패"; cat "$RUNNER_TEMP/$1.log"; exit 1; }
+          }
+          wait_for apt
+          wait_for db
+      - name: 의존성 — backend (mysqlclient는 apt 뒤)
+        if: steps.env.outputs.on == 'true'
+        run: cd backend && uv sync --frozen
+      - name: 시험 DB 덤프 올리기(복원) 또는 만들기(main push만, 캐시 저장 앞 단계)
+        id: tpl-load
+        if: steps.env.outputs.on == 'true'
+        env:
+          HIT: ${{ steps.tpl.outputs.cache-hit }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/test-db"
+          dump="$RUNNER_TEMP/test-db/test-db.sql"
+          if [ "$HIT" = true ]; then
+            bash scripts/ci/test_db.sh load "$dump"
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = push ]; then
+            bash scripts/ci/test_db.sh build "$dump"
+            echo "saved=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 마이그레이션 누락·충돌 검사(F7)
+        if: steps.plan.outputs.mode == 'light' || steps.plan.outputs.mode == 'full'
+        run: make migrations-check
+      # C3: 린트·타입·워크플로 검사는 시험과 겹쳐 낮은 우선순위로 돌고, 결과는 시험 뒤에 확인한다.
+      - name: 정적 검사 시작(배경)
+        if: steps.plan.outputs.mode == 'light' || steps.plan.outputs.mode == 'full'
+        run: bash scripts/ci/ci_static.sh start
+      - name: mypy 캐시 채우기(건너뛰는 main 실행에서만)
+        if: steps.plan.outputs.mode == 'done' && steps.env.outputs.on == 'true' && steps.mypy.outputs.cache-hit != 'true'
         run: make typecheck
       - name: 시험 (초안은 바뀐 시험 파일만)
         if: steps.plan.outputs.mode == 'light' && steps.plan.outputs.tests != ''
         env:
           TESTS: ${{ steps.plan.outputs.tests }}
-        run: cd backend && uv run pytest $TESTS
+          REUSE: ${{ steps.tpl-load.outputs.reuse == 'true' && '--reuse-db' || '' }}
+        run: cd backend && uv run pytest --assert=plain $REUSE $TESTS
+      # E2: --assert=plain(assert 재작성 비용 없음)·무작위 순서(시험끼리 새는지, 시드는 로그 머리에 찍힌다 — 실패하면
+      # `--random-order-seed=<값>`으로 재현). A3: 덤프를 올렸으면 --reuse-db.
       - name: 시험
         if: steps.plan.outputs.mode == 'full'
+        env:
+          PYTEST_ARGS: --assert=plain --random-order --durations=10 --junitxml=${{ runner.temp }}/junit.xml ${{ steps.tpl-load.outputs.reuse == 'true' && '--reuse-db' || '' }}
         run: make test
+      - name: 시험 요약(느린 시험 상위)
+        if: always() && steps.plan.outputs.mode == 'full'
+        run: '[ ! -f "$RUNNER_TEMP/junit.xml" ] || python3 scripts/ci/junit_report.py "$RUNNER_TEMP/junit.xml" 10 | tee -a "$GITHUB_STEP_SUMMARY"'
+      - name: 정적 검사 결과
+        if: always() && (steps.plan.outputs.mode == 'light' || steps.plan.outputs.mode == 'full')
+        run: bash scripts/ci/ci_static.sh wait
       - name: 승격 스크립트 시험
         if: steps.plan.outputs.mode == 'full'
         run: bash scripts/ci/promote_test.sh
@@ -114,3 +221,18 @@ jobs:
           name: pr-check-full-pass
           path: full-pass.txt
           retention-days: 7
+      # 캐시 저장은 main push만(B1). 저장 키가 이미 있으면(hit) 건너뛴다.
+      - name: 시험 DB 덤프 캐시 저장
+        if: success() && github.event_name == 'push' && steps.tpl-load.outputs.saved == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/test-db
+          key: ${{ steps.tpl.outputs.cache-primary-key }}
+      - name: mypy 캐시 저장
+        if: success() && github.event_name == 'push' && steps.env.outputs.on == 'true' && steps.mypy.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            backend/.mypy_cache
+            clients/python/.mypy_cache
+          key: ${{ steps.mypy.outputs.cache-primary-key }}

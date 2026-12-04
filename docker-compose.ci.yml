@@ -15,3 +15,6 @@ services:
       - ./deploy/mysql/dev-init.sql:/docker-entrypoint-initdb.d/dev-init.sql:ro
     tmpfs:
       - /var/lib/mysql
+    # C2: 준비 폴링 간격 2초 → 1초(compose --wait가 이 healthcheck를 폴링한다). 고정 sleep 없이 응답하는 즉시 넘어간다.
+    healthcheck:
+      interval: 1s

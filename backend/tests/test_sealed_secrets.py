@@ -202,10 +202,15 @@ def test_a_webhook_without_a_sealed_secret_has_none_to_read() -> None:
     assert site.webhook_secret_sealed is None and webhooks.webhook_secret(site) is None
 
 
+def _migrate_to_head() -> None:
+    """What `migrate` does for the schema, without its checks and post-migrate signals."""
+    executor = MigrationExecutor(connection)
+    executor.migrate(executor.loader.graph.leaf_nodes())
+
+
 def _migrate(targets: list[tuple[str, str]]) -> Any:
     executor = MigrationExecutor(connection)
-    executor.migrate(targets)
-    return executor.loader.project_state(targets).apps
+    return executor.migrate(targets).apps  # the state it ends in; no second render
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
@@ -231,7 +236,7 @@ def test_the_migration_chain_seals_fernet_rows_and_leaves_kid_and_jwks_alone(
     assert "oauth.Client.webhook_secret_encrypted: filled=1" in printed
     jwks_before = client.get("/.well-known/jwks.json").content
 
-    call_command("migrate", verbosity=0)  # the rest: Fernet columns out, sealed ones NOT NULL
+    _migrate_to_head()  # the rest: Fernet columns out, sealed ones NOT NULL
 
     assert client.get("/.well-known/jwks.json").content == jwks_before  # byte for byte
     assert [row.kid for row in list_signing_keys()] == ["fernet-kid"]
@@ -270,7 +275,7 @@ def test_the_data_migration_fails_without_keys_or_on_an_unreadable_value_with_co
         migration.seal(apps, connection.schema_editor)  # a second run finds nothing
         assert "private_key_encrypted: filled=0 skipped=1 failed=0" in capsys.readouterr().out
     finally:
-        call_command("migrate", verbosity=0)
+        _migrate_to_head()
     assert active_signing_key().private_key.private_bytes_raw() == SEED
 
 
@@ -301,14 +306,14 @@ def test_the_drop_migrations_stop_at_a_row_that_has_no_sealed_value() -> None:
     finally:
         apps.get_model("oauth", "SigningKey").objects.all().delete()
         apps.get_model("accounts", "TotpDevice").objects.all().delete()
-        call_command("migrate", verbosity=0)
+        _migrate_to_head()
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_the_drop_migration_checks_the_webhook_secret_of_a_client_that_has_a_webhook() -> None:
     """A client with a URL and no sealed secret stops the migration; a client without a webhook
     (empty sealed column, the usual case) does not."""
-    _migrate(SEALED)
+    _migrate(PREVIOUS)  # one step back: the Fernet columns are still in the database
     create_confidential_client("plain", ["https://plain.example/cb"], actor="test")  # no webhook
     hooked = create_confidential_client("hooked", ["https://hooked.example/cb"], actor="t").client
     Client.objects.filter(pk=hooked.pk).update(webhook_url="https://hooked.example/hook")
@@ -321,7 +326,7 @@ def test_the_drop_migration_checks_the_webhook_secret_of_a_client_that_has_a_web
         MigrationExecutor(connection).migrate([("oauth", "0019_drop_secret_fernet_columns")])
         assert "webhook_secret_encrypted" not in _columns("oauth_client")
     finally:
-        call_command("migrate", verbosity=0)
+        _migrate_to_head()
         Client.objects.filter(pk=hooked.pk).delete()
 
 
@@ -341,7 +346,7 @@ def test_a_drop_migration_that_stopped_halfway_runs_again_and_finishes() -> None
         )
         assert "webhook_secret_encrypted" not in _columns("oauth_client")
     finally:
-        call_command("migrate", verbosity=0)
+        _migrate_to_head()
     assert "private_key_encrypted" not in _columns("oauth_signingkey")
     assert "secret_encrypted" not in _columns("accounts_totpdevice")
 

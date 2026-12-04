@@ -5,7 +5,7 @@
 name: sandcorp-auth-dev
 services:
   db:
-    image: mysql:26.10.0
+    image: public.ecr.aws/docker/library/mysql:26.10.0@sha256:144d9b5b956be348519c6f034d80eb62757c737a5b8991fb4e49bb941b28939d
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_as_cs

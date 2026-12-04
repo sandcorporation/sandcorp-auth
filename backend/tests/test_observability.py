@@ -46,6 +46,14 @@ class _Capture(Transport):
             self.events.append(dict(event))
 
 
+@pytest.fixture(autouse=True)
+def _reset_sentry() -> Iterator[None]:
+    """SDK 전역 상태를 시험마다 꺼짐으로 — 순서를 섞어도 앞 시험의 init이 새지 않게."""
+    sentry_sdk.get_global_scope().set_client(None)
+    yield
+    sentry_sdk.get_global_scope().set_client(None)
+
+
 @pytest.fixture
 def sent(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict[str, object]]]:
     monkeypatch.setenv("SENTRY_RELEASE", RELEASE)
