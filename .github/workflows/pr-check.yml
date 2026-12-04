@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2 # pull_request의 병합 커밋과 그 첫 부모(base) — 바뀐 파일 목록용
-      - name: 계획 — mode: docs(문서만 PR) · light(초안 PR: 린트·타입·바뀐 시험 파일만) · full(그 밖 전부) · done(main push인데 같은 내용이 PR 검사를 이미 통과)
+      - name: 계획 — 모드 docs(문서만 PR), light(초안 PR, 린트·타입·바뀐 시험 파일만), full(그 밖 전부), done(main push인데 같은 내용이 PR 검사를 이미 통과)
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -94,7 +94,7 @@ jobs:
       - name: 타입
         if: steps.plan.outputs.mode != 'docs' && steps.plan.outputs.mode != 'done'
         run: make typecheck
-      - name: 시험 (초안: 바뀐 시험 파일만)
+      - name: 시험 (초안은 바뀐 시험 파일만)
         if: steps.plan.outputs.mode == 'light' && steps.plan.outputs.tests != ''
         env:
           TESTS: ${{ steps.plan.outputs.tests }}
