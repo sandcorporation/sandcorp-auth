@@ -48,6 +48,7 @@ jobs:
           esac
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false # F15: 이후 단계는 git 쓰기가 없다
           fetch-depth: 2 # pull_request의 병합 커밋과 그 첫 부모(base) — 바뀐 파일 목록용
       - name: 계획 — 모드 docs(문서만 PR), light(초안 PR, 린트·타입·바뀐 시험 파일만), full(그 밖 전부), done(main push인데 같은 내용이 PR 검사를 이미 통과)
         id: plan
@@ -127,8 +128,9 @@ jobs:
             echo $? > "$RUNNER_TEMP/db.status"
           ) > /dev/null 2>&1 &
           (
-            # 러너 이미지에 이미 있으면 update 없이 끝난다 — 없을 때만 update 한다
-            { sudo apt-get install -y -q --no-install-recommends pkg-config default-libmysqlclient-dev \
+            # B12: 러너 이미지에 이미 있으면 apt를 부르지 않고, 없을 때도 install 먼저(update는 실패했을 때만)
+            { dpkg -s pkg-config default-libmysqlclient-dev > /dev/null 2>&1 \
+              || sudo apt-get install -y -q --no-install-recommends pkg-config default-libmysqlclient-dev \
               || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends pkg-config default-libmysqlclient-dev; }; } \
               > "$RUNNER_TEMP/apt.log" 2>&1
             echo $? > "$RUNNER_TEMP/apt.status"
