@@ -24,7 +24,7 @@ case "$mode" in
     (cd "$root/backend" && DB_NAME="$db" DJANGO_SETTINGS_MODULE=config.test_settings DB_PORT="${DB_PORT:-15444}" \
       uv run --no-sync python manage.py migrate --noinput > /dev/null)
     "${compose[@]}" exec -T db mysqldump -usandcorp_auth -psandcorp_auth --default-character-set=utf8mb4 \
-      --skip-lock-tables --no-tablespaces --skip-comments "$db" 2> /dev/null > "$dump"
+      --skip-lock-tables --no-tablespaces --skip-comments --set-gtid-purged=OFF "$db" 2> /dev/null > "$dump"
     [ -s "$dump" ] || { echo "test_db: 덤프가 비었다" >&2; exit 1; }
     ;;
   load)
