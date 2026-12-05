@@ -18,6 +18,9 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
 
 ## 작업 흐름
 
+- 이슈·명세·브랜치·커밋·PR 규칙은 project-bootstrap references/6-git-conventions.md 를 따른다.
+  - 예외: 상시 `staging` 갈래를 쓴다. `pr-check`는 staging를 대상으로 한 PR에서 돌지 않고(`branches-ignore: [staging]`, #104) staging → main PR에서 전체를 돈다. staging 병합 PR 의 Closes 는 이슈를 닫지 않으니 staging → main PR 본문에 Closes 를 모은다.
+
 - 스펙은 #1, 티켓은 그 하위 이슈다. 이슈마다 워크트리 `~/workspace/sandcorp-auth-wt/<브랜치>`에서 작업하고 `origin/main`으로 PR을 연다.
 - PR 검사는 GitHub Actions `pr-check`(린트·타입·시험). 초록이면 작업자가 바로 squash 병합한다(main 직접 push 금지).
 - 배포와 서버 설정(env 파일, NPMplus, DNS, OCI)은 조율자가 다룬다. 작업자는 원격 호스트에 쓰지 않는다.
