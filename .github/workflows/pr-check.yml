@@ -29,7 +29,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 3 # 실측: PR 전체 실행 약 2분(#199)
+    timeout-minutes: 10 # 멈춘 잡만 끊는 안전선(실측 약 2분)
     env:
       TEST_CPU_LIMIT: "1.0" # 시험 하나의 본문 CPU 한도(Makefile 기본과 같다). 넘으면 원인을 줄인다 — 한도를 늘리지 않는다
       UV_NO_PROGRESS: "1"
