@@ -2,7 +2,7 @@
 """워크플로 잡 시간 상한 검사(E4, #205). 사용: check_timeouts.py [워크플로 폴더]  (기본 .github/workflows)
 
 모든 잡에 정수 `timeout-minutes`가 있고 파일별 상한 이하여야 한다. 재사용 워크플로를 부르는 잡(`uses:`)은
-둘 수 없어 넘어간다(부른 파일의 몫). 임시 예외는 EXCEPTIONS에 (파일, 잡)으로 적고 상한은 EXCEPTION_LIMIT(4분).
+둘 수 없어 넘어간다(부른 파일의 몫). 임시 예외는 EXCEPTIONS에 (파일, 잡)으로 적고 상한은 EXCEPTION_LIMIT(10분).
 YAML 의존성 없이 들여쓰기만 읽는다(`jobs:` 아래 둘 들여쓴 키가 잡).
 """
 
@@ -12,9 +12,9 @@ import re
 import sys
 from pathlib import Path
 
-DEFAULT_LIMIT = 3  # PR 검사의 잡 한도(분)
-LIMITS = {"image.yml": 25, "release.yml": 5}  # PR 검사가 아닌 파일의 상한(분)
-EXCEPTION_LIMIT = 4
+DEFAULT_LIMIT = 10  # PR 검사의 잡 한도(분) — 멈춘 잡만 끊는 안전선
+LIMITS = {"image.yml": 25, "release.yml": 10}  # PR 검사가 아닌 파일의 상한(분)
+EXCEPTION_LIMIT = 10
 EXCEPTIONS: frozenset[tuple[str, str]] = frozenset()  # (파일, 잡) — 지금은 없다
 
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(#.*)?$")

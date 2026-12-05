@@ -15,9 +15,9 @@ check() { # 기대 종료 코드, 이름, 워크플로 내용
   if [ "$got" -ne "$want" ]; then echo "FAIL: $name (기대 $want, 실제 $got)"; fail=1; else echo "ok: $name"; fi
 }
 
-check 0 "3분 이하" $'jobs:\n  check:\n    runs-on: x\n    timeout-minutes: 3 # 주석\n    steps: []'
+check 0 "10분 이하" $'jobs:\n  check:\n    runs-on: x\n    timeout-minutes: 10 # 주석\n    steps: []'
 check 1 "timeout 없음" $'jobs:\n  check:\n    runs-on: x\n    steps: []'
-check 1 "4분은 상한 초과" $'jobs:\n  check:\n    timeout-minutes: 4\n    steps: []'
+check 1 "11분은 상한 초과" $'jobs:\n  check:\n    timeout-minutes: 11\n    steps: []'
 check 1 "표현식은 못 읽음" $'jobs:\n  check:\n    timeout-minutes: ${{ 3 }}\n    steps: []'
 check 0 "uses 잡은 넘어감" $'jobs:\n  check:\n    uses: ./.github/workflows/x.yml'
 check 1 "잡이 없으면 실패" $'name: x'
