@@ -1,0 +1,8 @@
+<div data-passkey-login data-options-url="/login/passkey/options" data-verify-url="/login/passkey/verify" data-csrf="{{ csrf_token }}" data-next="{{ next }}" data-failed="패스키를 확인하지 못했습니다. 다시 시도하세요.">
+  <div class="sc-alert sc-alert--error auth-alert" role="alert" data-passkey-alert hidden><span class="sc-alert-title">로그인하지 못했습니다</span><span data-passkey-error></span></div>
+  {% if not tight %}<div class="sc-alert auth-alert" role="note" data-passkey-unsupported hidden>이 브라우저에서는 패스키를 쓸 수 없습니다.</div>{% endif %}
+  <div class="auth-stack{% if tight %} auth-stack--tight{% endif %}" data-passkey-ui hidden>
+    <button type="button" class="sc-btn sc-btn--accent sc-btn--block" data-passkey-action data-passkey-ui hidden>{% include "accounts/_icon_passkey.html" %}<span>{{ passkey_label|default:"패스키로 로그인" }}</span></button>
+  </div>
+  <p class="auth-or" data-passkey-ui hidden>또는</p>
+</div>

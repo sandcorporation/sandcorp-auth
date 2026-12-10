@@ -11,7 +11,7 @@ class Command(BaseCommand):
         "일반 사용자 관리: purge — 탈퇴 30일이 지난 계정의 개인정보(이메일·이름·외부 신원·약관 "
         "동의·앱 동의)를 지우고 sub는 묘비로 남긴다. 1년 지난 감사 기록, 30일 지난 끝난 웹훅 "
         "전송, 하루 넘게 쉰 요청 제한 카운터도 지운다(ADR 0004). 하루 한 번 돌린다. "
-        "merge — 일반 사용자 계정을 대표 계정에 합친다(#100): 소셜 로그인·앱 동의를 옮기고 "
+        "merge — 일반 사용자 계정을 대표 계정에 합친다(#100): 소셜 로그인·패스키·앱 동의를 옮기고 "
         "토큰·세션을 끊고 user.merged 웹훅을 보낸 뒤 계정을 지운다."
     )
 
@@ -49,6 +49,7 @@ class Command(BaseCommand):
         head = "옮길 것(바꾸지 않음)" if dry_run else "합쳤습니다"
         self.stdout.write(f"{report.from_sub} → {report.to_sub} {head}")
         self.stdout.write(f"소셜 로그인 {len(report.identities)}개 {' '.join(report.identities)}")
+        self.stdout.write(f"패스키 {report.passkeys}개")
         self.stdout.write(f"앱 동의 옮김 {report.consents_moved}건")
         self.stdout.write(f"앱 동의 합침(대표에 이미 있음) {report.consents_combined}건")
         self.stdout.write(f"리프레시 토큰 패밀리 폐기 {report.families_revoked}건")

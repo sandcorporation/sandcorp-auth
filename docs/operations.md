@@ -39,6 +39,8 @@ docker compose -p sandcorp-auth -f docker-compose.prod.yml -f docker-compose.ora
 | `SIGNING_KEY_ENCRYPTION_KEY` | 쓰지 않음 | (#186) 옛 Fernet 키. 운영에서는 필요 없고 `.env`에서 뺀다. 봉인되지 않은 옛 DB를 처음 migrate할 때만 채우기 마이그레이션이 읽는다 | — |
 | `KIT_ENCRYPTION_KEYS` | 필수 | sandcorp-kit 키 묶음(`kid:키,kid:키…`, 키는 base64url 32바이트, **첫 키가 쓰기 키**). 서명 개인 키·TOTP 비밀·웹훅 비밀의 봉인 키(#171). 없으면 기동 실패. **잃으면 봉인된 비밀을 못 푼다**(5절) | 형식·만드는 법은 [키트 문서 「암호화」](https://github.com/sandcorporation/sandcorp-kit/blob/django-v0.4.0/spec/modules/privacy.md) |
 | `KIT_BLIND_INDEX_KEY` | 필수 | 키트 블라인드 인덱스 키(`id:키`). 이 앱은 인덱스를 안 쓰지만 키트가 키 묶음을 열 때 요구한다 | 위와 같음 |
+| `WEBAUTHN_RP_ID` | 선택 | 패스키(#210)의 rp id. 비우면 `SITE_URL`의 호스트. **등록된 패스키는 이 값에 묶인다 — 운영에서 바꾸면 기존 패스키가 모두 못 쓰게 된다**(아래 「패스키」) | 비워 둔다(= `auth.sandcorp.co.kr`) |
+| `WEBAUTHN_ORIGIN` | 선택 | 패스키 응답이 와야 할 origin 하나(스킴+호스트[:포트], 끝 `/` 없이). 비우면 `SITE_URL`에서 끌어낸다. 다르면 응답을 거절한다 | 비워 둔다 |
 | `SESSION_AGE_SECONDS` | 선택 | 이 서비스의 로그인 세션 수명(초). 로그인 시각부터 세며 활동해도 늘지 않고 브라우저를 닫아도 유지된다 | 기본 `604800`(7일) |
 | `REFRESH_TOKEN_REUSE_GRACE_SECONDS` | 선택 | 리프레시 토큰 회전 뒤 같은 클라이언트의 같은 토큰을 재사용이 아닌 동시 갱신으로 보는 시간(초). 그 안에는 같은 새 토큰을 다시 준다. `0`이면 유예 없음 | 기본 `30` |
 | `TRUST_X_FORWARDED_FOR` | 선택 | 앞에 선 신뢰 프록시 수 N. 호출자 IP를 `X-Forwarded-For` **오른쪽에서 N번째** 값으로 본다(값이 모자라거나 주소가 아니면 `REMOTE_ADDR`). `0`이면 헤더를 무시한다. 요청 제한·감사 로그의 IP가 여기서 나온다(요청 제한은 원본, 감사 로그는 일반 사용자 사건만 /24·/48로 줄여 저장 — 아래 「감사 로그」). 예전 표기 `true`는 `1`, `false`는 `0` | 프록시 한 단이라 `1`(기본). 직접 노출할 때만 `0` |
@@ -56,7 +58,7 @@ docker compose -p sandcorp-auth -f docker-compose.prod.yml -f docker-compose.ora
 
 compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운영 `0` 고정), `DJANGO_STATIC_ROOT`(이미지 기본값).
 
-화면 CSS(#38): sandcorp-design의 dist CSS는 `backend/static/design/sandcorp.css`로 저장소에 들어 있고(`make sync-design VERSION=…`), 이미지 빌드의 `collectstatic`이 모아 whitenoise가 `/static/design/sandcorp.css`·`/static/auth.css`로 내보낸다. 별도 운영 설정은 없다. CSP 헤더는 두지 않는다.
+화면 CSS(#38): sandcorp-design의 dist CSS와 마크(`mark.svg`·`mark-dark.svg`)는 `backend/static/design/`에 저장소로 들어 있고(`make sync-design VERSION=…`), 이미지 빌드의 `collectstatic`이 모아 whitenoise가 `/static/design/sandcorp.css`·`/static/auth.css`로 내보낸다. 별도 운영 설정은 없다. CSP 헤더는 두지 않는다.
 
 **운영 `.env`에 넣지 않는 것**: `AUTHLIB_INSECURE_TRANSPORT`. http로 OAuth 요청을 받게 하는 스위치라 **로컬 확인 때만** 쓴다(8절).
 
@@ -421,7 +423,7 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 
 ## 11. 탈퇴·웹훅·보유 기간(#39, ADR 0004)
 
-일반 사용자가 「내 계정 → 계정 탈퇴」에서 「탈퇴합니다」를 입력하면 그 즉시 비활성(로그인·`/authorize`·`/token`·`/userinfo` 거절)되고, 모든 세션·동의·리프레시 토큰이 끝나며, 소셜 로그인 연결이 풀려 같은 소셜 계정으로 오면 새 계정이 된다. 그 사용자의 감사 기록 IP는 지워진다. 감사 `member.withdrawn`. 복구 절차는 없다.
+일반 사용자가 「내 계정 → 계정 탈퇴」에서 「탈퇴합니다」를 입력하면 그 즉시 비활성(로그인·`/authorize`·`/token`·`/userinfo` 거절)되고, 모든 세션·동의·리프레시 토큰이 끝나며, 소셜 로그인 연결이 풀리고(같은 소셜 계정으로 오면 새 계정이 된다) 등록한 패스키가 지워진다. 그 사용자의 감사 기록 IP는 지워진다. 감사 `member.withdrawn`. 복구 절차는 없다.
 
 ### 주기 실행(cron)
 
@@ -467,18 +469,26 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 
 같은 사람의 일반 사용자 계정을 대표 계정에 합친다(대장이 실행한다). 하위 서비스 데이터는 지우지 않고 옮긴다.
 
-1. `docker exec sandcorp-auth-web-1 python manage.py members merge --from <m_…> --into farrar142 --dry-run` — 옮길 소셜 로그인·앱 동의·폐기할 패밀리·세션·약관 동의 기록·`user.merged` 웹훅 건수만 찍는다. 아무것도 바꾸지 않는다.
+1. `docker exec sandcorp-auth-web-1 python manage.py members merge --from <m_…> --into farrar142 --dry-run` — 옮길 소셜 로그인·패스키·앱 동의·폐기할 패밀리·세션·약관 동의 기록·`user.merged` 웹훅 건수만 찍는다. 아무것도 바꾸지 않는다.
 2. 대표에 **같은 제공자**의 소셜 로그인이 이미 있으면 「합치지 않았습니다: … already has a login of kakao」로 멈춘다(종료 코드 1, 바뀐 것 없음). 대표 쪽 연결을 「내 계정」에서 해제한 뒤 다시 돈다.
-3. `--dry-run`을 빼고 실행한다. 한 트랜잭션: 소셜 로그인 → 대표, 앱 동의 → 대표(대표에 같은 앱·리소스 동의가 있으면 스코프를 합침), 그 계정의 리프레시 토큰 패밀리 폐기(`account_merged`)·세션 삭제, 동의했던 클라이언트 중 웹훅이 있는 곳에 `user.merged {from_sub, to_sub}` 대기열(`user.deleted`는 보내지 않는다), 계정 삭제.
+3. `--dry-run`을 빼고 실행한다. 한 트랜잭션: 소셜 로그인·패스키 → 대표(패스키는 합쳐 10개를 넘으면 멈춘다 — 아래 「패스키」), 앱 동의 → 대표(대표에 같은 앱·리소스 동의가 있으면 스코프를 합침), 그 계정의 리프레시 토큰 패밀리 폐기(`account_merged`)·세션 삭제, 동의했던 클라이언트 중 웹훅이 있는 곳에 `user.merged {from_sub, to_sub}` 대기열(`user.deleted`는 보내지 않는다), 계정 삭제.
 4. 약관 동의 기록은 계정과 함께 지워진다(대표는 약관 대상이 아니다). 무엇에 언제 동의했는지는 감사 `member.merged`의 `terms_agreed`에 남아 감사 기록 보유 기간(1년)을 따른다. 그 계정의 옛 감사 기록(`actor`=옛 `sub`)도 그대로 1년.
 5. 워커(또는 5분 안에 cron의 `webhooks deliver`)가 보낸다. `webhooks list`로 확인. 받는 쪽 규격은 `docs/resource-server-token-validation.md` 11절 「계정 합치기」.
+
+### 패스키(#210)
+
+- 설정은 `WEBAUTHN_RP_ID`·`WEBAUTHN_ORIGIN`(1절)뿐이고 둘 다 비워 두면 `SITE_URL`에서 나온다. 패스키는 등록된 rp id에만 쓰인다: **운영에서 `SITE_URL`의 호스트나 `WEBAUTHN_RP_ID`를 바꾸면 등록된 패스키가 모두 못 쓰게 된다**(대표는 비밀번호+TOTP로, 일반 사용자는 소셜 로그인으로 들어와 다시 등록한다 — 복구 코드는 없다). 도메인을 옮기는 일이 아니면 바꾸지 않는다.
+- 로컬 확인(8절)에서 `SITE_URL`이 IP 주소(`127.0.0.1`·`172.17.0.1` …)이면 rp id가 IP라 브라우저가 패스키를 받지 않는다. 패스키까지 보려면 `localhost`로 띄운다(`SITE_URL=http://localhost:18093`, `DJANGO_ALLOWED_HOSTS`·`DJANGO_CSRF_TRUSTED_ORIGINS`도 그에 맞춘다).
+- 계정 합치기(위 「계정 합치기」)는 일반 사용자의 패스키를 대표 계정으로 옮긴다(각 패스키는 제 `user_handle` 그대로). 합쳐 10개를 넘으면 「합치지 않았습니다」로 멈추고 아무것도 바꾸지 않는다(`--dry-run`도 같은 판정) — 대표나 그 계정 쪽을 「내 계정」에서 지워 개수를 줄인 뒤 다시 돈다. **옮겨진 패스키는 대표 로그인과 step-up(앱의 `패스키로 step-up 대신`이 켜진 곳)을 대신하게 된다**: 합치기 전에 그 일반 사용자 계정의 패스키가 본인 기기의 것인지 확인하고, 모르는 것이 있으면 합친 뒤 대표 「내 계정」에서 지운다.
+- 탈퇴(11절)는 그 일반 사용자의 패스키를 곧바로 지운다(외부 신원과 같은 때). `user.merged`·`user.deleted` 웹훅의 모양은 그대로다.
+- 감사 기록: `passkey.added`·`passkey.renamed`·`passkey.removed`·`login.passkey_succeeded`·`login.passkey_failed`(상세는 pk·사유만, 이름·credential id 원문은 없다). `member.merged`의 상세에 옮긴 패스키 개수 `passkeys`가 더해진다.
 
 ### 보유 기간
 
 | 무엇 | 언제 지우나 |
 |---|---|
 | 탈퇴 계정의 이메일·이름·약관 동의·앱 동의 | 탈퇴 30일 뒤 `members purge` (`sub`·탈퇴 시각·상태는 묘비로 남는다) |
-| 탈퇴 계정의 소셜 로그인 연결 | 탈퇴 즉시 |
+| 탈퇴 계정의 소셜 로그인 연결·패스키 | 탈퇴 즉시 |
 | 탈퇴 계정의 감사 기록 IP | 탈퇴 즉시(기록은 남는다) |
 | 감사 기록 | 생성 1년 뒤 `members purge`(대표 포함 전체) |
 | 끝난 웹훅 전송 | 옛 표는 만든 지 30일 뒤, Outbox 행은 끝난 지(`done`·`dead`·`unknown`) 30일 뒤 `members purge`. 대기·전송 중 행은 남는다 |

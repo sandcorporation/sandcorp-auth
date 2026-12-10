@@ -1,6 +1,6 @@
 {% extends "accounts/base.html" %}
 {% block title %}권한 허락{% endblock %}
-{% block masthead_meta %}앱 연결{% endblock %}
+{% block masthead_meta %}<p class="sc-masthead-meta">앱 연결</p>{% endblock %}
 {% block content %}
 <div class="auth-account">
   <span class="auth-meta-text">{{ account_label }}(으)로 로그인됨</span>
@@ -22,12 +22,12 @@
 <p class="auth-lead">이 클라이언트가 대표 계정으로 아래 리소스에 접근하려고 합니다.</p>
 {% endif %}
 {% if not is_member %}
-<p class="sc-label">리소스</p>
+<p class="sc-label auth-gap">리소스</p>
 <ul class="sc-list">
-  <li><span class="sc-list-title">{{ resource.name }}</span><span class="sc-list-meta">{{ resource.url }}</span></li>
+  <li><span class="sc-list-title">{{ resource.name }}</span><span class="sc-list-meta auth-break">{{ resource.url }}</span></li>
 </ul>
 {% endif %}
-<p class="sc-label auth-subtle">요청한 권한</p>
+<p class="sc-label auth-gap">요청한 권한</p>
 <ul class="sc-list">
 {% for scope in scopes %}
 {% if is_member %}

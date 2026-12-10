@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
@@ -41,6 +42,7 @@ from services.owner import create_owner
 from services.signing import create_signing_key
 from services.terms import agree_to_terms, current_documents
 from services.totp import current_code, enrollment_device
+from tests.fake_authenticator import FakeAuthenticator
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -188,6 +190,14 @@ def member_client(client: Client, member: User, frozen_clock: FrozenClock) -> Cl
     """A test client whose session is the member's (Django `login()` done)."""
     client.force_login(member)
     return client
+
+
+@pytest.fixture
+def fake_authenticator() -> FakeAuthenticator:
+    """The browser's authenticator for passkey tests (`tests/fake_authenticator.py`): one
+    credential that answers with real, signed WebAuthn responses for this site's rp id and
+    origin."""
+    return FakeAuthenticator(settings.WEBAUTHN_RP_ID, settings.WEBAUTHN_ORIGIN)
 
 
 class FakeHttp:

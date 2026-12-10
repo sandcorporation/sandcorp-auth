@@ -51,6 +51,11 @@ CLIENT_WEBHOOK_CHANGED: Final = "client.webhook_changed"
 MEMBER_WITHDRAWN: Final = "member.withdrawn"
 MEMBER_PURGED: Final = "member.purged"
 MEMBER_MERGED: Final = "member.merged"
+PASSKEY_ADDED: Final = "passkey.added"
+PASSKEY_RENAMED: Final = "passkey.renamed"
+PASSKEY_REMOVED: Final = "passkey.removed"
+LOGIN_PASSKEY_SUCCEEDED: Final = "login.passkey_succeeded"
+LOGIN_PASSKEY_FAILED: Final = "login.passkey_failed"
 
 # The password login form takes any name: the one typed there picks nothing about how its
 # address is kept (only the owner has a password), so these kinds always keep the address.

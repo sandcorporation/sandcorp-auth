@@ -1,12 +1,11 @@
 {% extends "accounts/base.html" %}
+{% load static %}
 {% block title %}내 계정{% endblock %}
-{% block masthead_meta %}내 계정{% endblock %}
+{% block masthead_meta %}<p class="sc-masthead-meta">내 계정</p>{% endblock %}
 {% block content %}
 <h1>내 계정</h1>
 <p class="auth-lead">{% if display_name %}{{ display_name }} 님의 Sandcorp 계정입니다.{% else %}Sandcorp 계정 설정입니다.{% endif %}</p>
-{% for message in messages %}
-<div class="sc-alert{% if message.level_tag == 'error' %} sc-alert--error{% endif %} auth-alert" role="{% if message.level_tag == 'error' %}alert{% else %}status{% endif %}"{% if forloop.first %} tabindex="-1" autofocus{% endif %}>{{ message }}</div>
-{% endfor %}
+{% for n in notices %}{% if n.focus_passkey %}{% include "accounts/_alert.html" with kind=n.kind body=n.text focus_passkey=n.focus_passkey %}{% elif forloop.first %}{% include "accounts/_alert.html" with kind=n.kind body=n.text focus=True %}{% else %}{% include "accounts/_alert.html" with kind=n.kind body=n.text %}{% endif %}{% endfor %}
 
 <section class="auth-section" data-slot="identities">
   <h2>로그인 수단</h2>
@@ -15,7 +14,7 @@
     {% for i in identities %}
     <li>
       <span><span class="sc-list-title">{{ i.label }}</span>{% if i.email %} <span class="auth-meta-text">{{ i.email }}</span>{% else %} <span class="auth-meta-text">연결 {{ i.since|date:"Y-m-d" }}</span>{% endif %}</span>
-      {% if can_unlink %}<form method="post" action="/account/identities/{{ i.pk }}/unlink">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="{{ i.label }} 로그인 해제">해제</button></form>{% endif %}
+      {% if can_unlink %}<form method="post" action="/account/identities/{{ i.pk }}/unlink">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--secondary" aria-label="{{ i.label }} 로그인 해제">해제</button></form>{% endif %}
     </li>
     {% endfor %}
   </ul>
@@ -25,10 +24,69 @@
   {% if link_choices %}
   <div class="auth-inline auth-subtle">
     {% for p in link_choices %}
-    <form method="post" action="/account/identities/link/{{ p.name }}">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--sm sc-btn--secondary">{{ p.label }} 로그인 연결</button></form>
+    <form method="post" action="/account/identities/link/{{ p.name }}">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--secondary">{{ p.label }} 로그인 연결</button></form>
     {% endfor %}
   </div>
   {% endif %}
+</section>
+
+<section class="auth-section" data-slot="passkeys">
+  <div class="auth-section-head">
+    <h2>패스키</h2>
+    <span class="sc-list-meta auth-num"><span aria-hidden="true">{{ passkeys|length }} / {{ passkey_max }}</span><span class="sc-visually-hidden">패스키 {{ passkeys|length }}개, 최대 {{ passkey_max }}개</span></span>
+  </div>
+  <div data-passkey-register data-options-url="/account/passkeys/options" data-verify-url="/account/passkeys" data-csrf="{{ csrf_token }}" data-failed="기기 확인이 취소되었거나 시간이 지났습니다. 다시 시도하세요." data-name-empty="이름을 입력하세요.">
+    <div class="sc-alert sc-alert--error auth-alert" role="alert" data-passkey-alert hidden><span class="sc-alert-title">추가하지 못했습니다</span><span data-passkey-error></span></div>
+    {% if passkeys %}
+    <ul class="sc-list auth-pk{% if passkey_limit %} auth-pk--dense{% endif %}">
+      {% for k in passkeys %}{% with pk_id=k.pk|stringformat:"s" %}
+      <li data-passkey="{{ k.pk }}">
+        <span class="auth-pk-ico">{% include "accounts/_icon_passkey.html" %}</span>
+        <div>
+          <p class="auth-pk-name"><span class="sc-list-title">{{ k.name }}</span>{% if k.backed_up %}<span class="sc-badge sc-badge--neutral">동기화</span>{% endif %}</p>
+          <span class="sc-list-meta auth-pk-meta"><span class="auth-nw">등록 {{ k.created_at|date:"Y-m-d" }}</span> · <span class="auth-nw">{% if k.last_used_at %}마지막 사용 {{ k.last_used_at|date:"Y-m-d" }}{% else %}아직 안 씀{% endif %}</span></span>
+          {% if rename_error and rename_error.pk == k.pk %}
+          <div class="auth-row-actions" data-passkey-actions hidden>
+          {% else %}
+          <div class="auth-row-actions" data-passkey-actions>
+          {% endif %}
+            <button type="button" class="sc-btn sc-btn--secondary" data-passkey-rename aria-label="패스키 「{{ k.name }}」 이름 바꾸기">이름 바꾸기</button>
+            <button type="button" class="sc-btn sc-btn--secondary" data-passkey-delete aria-label="패스키 「{{ k.name }}」 지우기">지우기</button>
+          </div>
+          {% if rename_error and rename_error.pk == k.pk %}
+          <form class="auth-pk-edit" method="post" action="/account/passkeys/{{ k.pk }}/rename" data-passkey-rename-form>{% csrf_token %}
+            {% include "accounts/_name_field.html" with field_id="pk-name-"|add:pk_id label="패스키 이름" value=rename_error.value error=rename_error.message %}
+          {% else %}
+          <form class="auth-pk-edit" method="post" action="/account/passkeys/{{ k.pk }}/rename" data-passkey-rename-form hidden>{% csrf_token %}
+            {% include "accounts/_name_field.html" with field_id="pk-name-"|add:pk_id label="패스키 이름" value=k.name error="" %}
+          {% endif %}
+            <div class="auth-row-actions">
+              <button type="submit" class="sc-btn sc-btn--accent" aria-label="패스키 「{{ k.name }}」 새 이름 저장">저장</button>
+              <button type="button" class="sc-btn sc-btn--secondary" data-passkey-cancel>취소</button>
+            </div>
+          </form>
+          <div class="auth-pk-edit" role="group" aria-labelledby="pk-del-{{ k.pk }}" aria-describedby="pk-del-{{ k.pk }}-hint" data-passkey-confirm hidden>
+            <p id="pk-del-{{ k.pk }}"><strong>패스키 지우기: 「{{ k.name }}」</strong></p>
+            <p id="pk-del-{{ k.pk }}-hint" class="sc-field-hint">지우면 이 기기로 로그인할 수 없습니다. 되돌릴 수 없습니다.</p>
+            <form method="post" action="/account/passkeys/{{ k.pk }}/remove" class="auth-row-actions">{% csrf_token %}
+              <button type="submit" class="sc-btn sc-btn--danger" aria-label="패스키 「{{ k.name }}」 지우기 확인">지우기</button>
+              <button type="button" class="sc-btn sc-btn--secondary" data-passkey-cancel>취소</button>
+            </form>
+          </div>
+        </div>
+      </li>
+      {% endwith %}{% endfor %}
+    </ul>
+    {% else %}
+    <p class="auth-meta-text">등록된 패스키가 없습니다.</p>
+    {% endif %}
+    {% if passkey_limit %}<div class="sc-alert auth-alert" role="note">패스키는 {{ passkey_max }}개까지 등록할 수 있습니다.</div>{% endif %}
+    <div class="sc-alert auth-alert" role="note" data-passkey-unsupported hidden>이 브라우저에서는 패스키를 쓸 수 없습니다.</div>
+    <form class="auth-add" data-passkey-form data-passkey-ui hidden>
+      {% if not passkey_limit %}{% include "accounts/_name_field.html" with field_id="passkey-name" label="새 패스키 이름" value="" placeholder="예: 내 아이폰" error="" %}{% endif %}
+      <button type="submit" class="sc-btn sc-btn--secondary" data-passkey-action{% if passkey_limit %} disabled{% endif %}>{% include "accounts/_icon_passkey.html" %}<span>패스키 추가</span></button>
+    </form>
+  </div>
 </section>
 
 {% if not is_owner %}
@@ -53,7 +111,7 @@
     <li>
       <span><span class="sc-list-title">{{ a.name }}</span>
         <span class="auth-meta-text auth-scope-desc">{% if a.shares %}{{ a.shares|join:"·" }} 제공 · {% endif %}{{ a.since|date:"Y-m-d" }} 연결</span></span>
-      <form method="post" action="/account/apps/{{ a.client_id }}/disconnect">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="{{ a.name }} 연결 끊기">연결 끊기</button></form>
+      <form method="post" action="/account/apps/{{ a.client_id }}/disconnect">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--secondary" aria-label="{{ a.name }} 연결 끊기">연결 끊기</button></form>
     </li>
     {% endfor %}
   </ul>
@@ -86,4 +144,5 @@
 {% endif %}
 
 <form method="post" action="/logout" class="auth-section">{% csrf_token %}<button type="submit" class="auth-link-button">로그아웃</button></form>
+<script src="{% static 'passkey.js' %}" defer></script>
 {% endblock %}

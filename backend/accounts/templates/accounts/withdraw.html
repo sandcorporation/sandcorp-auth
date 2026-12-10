@@ -1,10 +1,10 @@
 {% extends "accounts/base.html" %}
 {% block title %}계정 탈퇴{% endblock %}
-{% block masthead_meta %}내 계정{% endblock %}
+{% block masthead_meta %}<p class="sc-masthead-meta">내 계정</p>{% endblock %}
 {% block content %}
 <h1>계정 탈퇴</h1>
 <p class="auth-lead">탈퇴하기 전에 아래 내용을 확인하세요.</p>
-{% if error %}<div class="sc-alert sc-alert--error auth-alert" role="alert"><span class="sc-alert-title">탈퇴하지 않았습니다</span>{{ error }}</div>{% endif %}
+{% if error %}{% include "accounts/_alert.html" with kind="error" title="탈퇴하지 않았습니다" body=error %}{% endif %}
 <ul class="sc-list" data-slot="withdraw-effects">
   <li><span>바로 로그아웃되고, 이 계정으로는 더 로그인할 수 없습니다.</span></li>
   <li><span>{% if apps %}연결된 앱({{ apps|join:", " }})과의 연결이 모두 끊기고, 앱에 탈퇴 사실을 알립니다.{% else %}지금 연결된 앱은 없습니다. 예전에 연결했던 앱에는 탈퇴 사실을 알립니다.{% endif %}</span></li>

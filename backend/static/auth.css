@@ -1,30 +1,44 @@
-/* 인증 화면 배치. sandcorp-design(design/sandcorp.css) 위에 얹는다. 색은 토큰(--color-*)만 쓴다. */
-.auth-main { max-width: 28rem; margin: 0 auto; padding: calc(var(--section-gap) * .6) var(--gutter) var(--section-gap); word-break: keep-all; overflow-wrap: anywhere; }
-.auth-main h1 { font-size: 1.75rem; font-weight: 700; margin: .5rem 0 .75rem; }
-.auth-lead { color: var(--color-muted); margin-bottom: 1.5rem; }
-.auth-stack { display: grid; gap: .75rem; }
+/* 인증 화면 배치(sandcorp-design v0.8.0 위). 디자인 시스템에 없는 것만 auth- 클래스로, 값은 토큰(var(--…))만 쓴다. sc- 선택자는 쓰지 않는다. */
+.auth-brand { display: inline-flex; align-items: center; gap: .5rem; }
+.auth-mark { width: 1.5rem; height: 1.5rem; flex: none; display: block; }
+.auth-icon { width: 1.25rem; height: 1.25rem; flex: none; }
+.auth-main { max-width: 28rem; margin: 0 auto; padding: 1.5rem var(--gutter) var(--section-gap); word-break: keep-all; overflow-wrap: anywhere; }
+.auth-main h1 { font-size: 1.75rem; font-weight: 700; margin: .25rem 0 .5rem; }
+.auth-lead { color: var(--color-muted); margin: .5rem 0 0; }
+.auth-lead strong { color: var(--color-ink); }
+.auth-stack { display: grid; gap: .75rem; margin-top: 1.5rem; }
 .auth-stack > * { margin: 0; }
-.auth-form { margin-top: 1.5rem; }
-.auth-form .sc-btn { margin-top: 1.5rem; }
-.auth-alert { margin-bottom: 1.25rem; }
-.auth-divider { margin: 1.5rem 0 .75rem; }
+.auth-stack[hidden] { display: none; }
+.auth-stack--tight { margin-top: 1rem; }
+.auth-form { margin-top: 1.25rem; }
+.auth-form button[type="submit"] { margin-top: 1.25rem; }
+.auth-alert { margin-top: 1.25rem; }
+.auth-or { display: flex; align-items: center; gap: .75rem; margin: 1.25rem 0 0; color: var(--color-muted); font-size: .875rem; }
+.auth-or[hidden] { display: none; }
+.auth-or::before, .auth-or::after { content: ""; flex: 1; border-top: 1px solid var(--color-line); }
 .auth-subtle { margin-top: 1rem; }
-/* GitHub 버튼: 디자인 시스템에 없어 sc-btn-google과 같은 틀에 잉크 바탕을 쓴다(다크에선 뒤집힌다). */
+.auth-gap { margin-top: 1.5rem; }
 .auth-btn-github { border: 1px solid var(--color-ink); border-radius: var(--radius); background: var(--color-ink); color: var(--color-canvas); }
 .auth-btn-github svg { fill: currentColor; }
 .auth-btn-github:hover { filter: brightness(.9); }
 .auth-link-button { display: inline-flex; align-items: center; min-height: 2.75rem; background: none; border: 0; padding: 0; font: inherit; font-size: .875rem; color: var(--color-muted); text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .auth-link-button:hover { color: var(--color-ink); }
 .auth-code { letter-spacing: .3em; text-align: center; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.auth-qr { color-scheme: only light; background: Canvas; color: CanvasText; border: 1px solid var(--color-line); padding: .5rem; text-align: center; } /* QR는 다크에서도 흰 바탕이어야 읽힌다(시스템 색 + 라이트 고정) */
+.auth-qr { color-scheme: only light; background: Canvas; color: CanvasText; border: 1px solid var(--color-line); padding: .5rem; text-align: center; }
 .auth-qr svg { width: 200px; height: 200px; margin: 0 auto; max-width: 100%; }
 .auth-secret { display: block; word-break: break-all; padding: .5rem; border: 1px dashed var(--color-line-strong); margin-top: .25rem; }
 .auth-check { display: grid; grid-template-columns: auto 1fr; gap: .25rem .75rem; align-items: start; min-height: 2.75rem; padding: .9rem 0; cursor: pointer; border-bottom: 1px solid var(--color-line); }
 .auth-check input { width: 1.25rem; height: 1.25rem; margin: .2rem 0 0; accent-color: var(--color-accent); }
 .auth-check small { grid-column: 2; color: var(--color-muted); font-family: var(--font-mono); font-size: var(--text-label); }
 .auth-checks { border-top: 1px solid var(--color-line-strong); margin-top: 1rem; }
-.auth-details summary { cursor: pointer; font-size: .875rem; color: var(--color-muted); min-height: 2.75rem; line-height: 2.75rem; }
-.auth-details[open] summary { margin-bottom: .75rem; color: var(--color-ink); }
+.auth-check[hidden] { display: none; }
+.auth-check--all { border-bottom-color: var(--color-line-strong); font-weight: 600; }
+.auth-details { margin-top: 1.25rem; }
+.auth-details summary { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; cursor: pointer; font-size: .875rem; color: var(--color-muted); list-style: none; }
+.auth-details summary::-webkit-details-marker { display: none; }
+.auth-details summary::after { content: ""; width: .375rem; height: .375rem; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
+.auth-details[open] summary { color: var(--color-ink); }
+.auth-details[open] summary::after { transform: rotate(45deg); margin-top: -.2rem; }
 .auth-app { display: flex; align-items: center; gap: .9rem; margin: 1rem 0 1.25rem; }
 .auth-app-icon { flex: none; width: 3rem; height: 3rem; display: grid; place-items: center; border: 1px solid var(--color-line-strong); background: var(--color-tint); color: var(--color-ink); font-weight: 700; font-size: 1.25rem; }
 .auth-app-icon img { width: 100%; height: 100%; object-fit: cover; }
@@ -34,14 +48,28 @@
 .auth-section { margin-top: 2.5rem; }
 .auth-section h2 { font-size: 1.25rem; margin-bottom: .75rem; }
 .auth-inline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
-.auth-row-actions { display: flex; gap: .5rem; align-items: center; }
-.auth-meta-text { color: var(--color-muted); font-size: .875rem; }
-.auth-main .sc-btn--sm { min-height: 2.75rem; } /* 작은 버튼도 터치 영역 44px(#143) */
-.auth-check[hidden] { display: none; }
-.auth-check--all { border-bottom-color: var(--color-line-strong); font-weight: 600; }
-
-.auth-main .sc-list-meta, .auth-meta-text { word-break: break-all; }
+.auth-row-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.auth-row-actions[hidden], .auth-pk-edit[hidden], .auth-add[hidden] { display: none; }
+[data-name-error][hidden] { display: none; }
+.auth-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; margin-bottom: .75rem; }
+.auth-section-head h2 { margin-bottom: 0; }
+.auth-num { font-variant-numeric: tabular-nums; }
+.auth-pk > li { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); gap: .75rem; align-items: start; padding: .9rem 0; border-bottom: 1px solid var(--color-line); }
+.auth-pk-ico { width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border: 1px solid var(--color-line); border-radius: var(--radius); color: var(--color-ink); }
+.auth-pk-name { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.auth-pk-meta { display: block; margin-top: .15rem; }
+.auth-nw { white-space: nowrap; }
+.auth-pk .auth-row-actions { margin-top: .6rem; }
+.auth-pk-edit { margin-top: .6rem; padding: .75rem; background: var(--color-tint); }
+.auth-pk-edit p + p { margin-top: .25rem; }
+.auth-pk--dense > li { padding: .6rem 0; }
+.auth-add { margin-top: 1.25rem; }
+.auth-add button { margin-top: .75rem; }
+.auth-meta-text { color: var(--color-muted); font-size: .875rem; word-break: break-all; }
+.auth-break { word-break: break-all; }
 .auth-scope-name { font-family: var(--font-mono); }
 .auth-scope-desc { display: block; }
-.auth-account { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; padding-bottom: .75rem; border-bottom: 1px solid var(--color-line); }
+.auth-account { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; margin-top: 1rem; padding: .75rem 0; border-top: 1px solid var(--color-line); border-bottom: 1px solid var(--color-line); }
+.auth-account strong { color: var(--color-ink); }
+.auth-account span { color: var(--color-muted); font-size: .875rem; }
 .auth-account form { margin: 0; }
