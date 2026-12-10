@@ -104,9 +104,13 @@ def is_weak_owner_session(request: HttpRequest, client: Client | None = None) ->
 
 def passkey_session(request: HttpRequest, client: Client) -> bool:
     """The session that is asking at `client`'s `/authorize` is a passkey one that counts there:
-    a live passkey mark (never together with a password + TOTP mark) at an app whose switch is
-    on. A code issued now is `via_passkey`."""
-    return has_passkey_auth(request) and not has_strong_auth(request) and passkey_opens_app(client)
+    a live passkey mark (never together with a password + TOTP mark) and, for the owner, an app
+    whose switch is on. A member's passkey sign-in always counts (the switch is about the
+    owner's step-up, #213). A code issued now is `via_passkey`."""
+    if not has_passkey_auth(request) or has_strong_auth(request):
+        return False
+    user = request.user
+    return (isinstance(user, User) and is_member(user)) or passkey_opens_app(client)
 
 
 def member_level(client: Client, scopes: list[str], resource: Resource) -> bool:
