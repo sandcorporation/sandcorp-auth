@@ -70,10 +70,21 @@
       headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
       body: JSON.stringify(body)
     }).then(function (response) {
+      // 세션이 끝나 있으면 서버가 로그인 화면으로 보낸다(302). fetch 가 따라가 받은 HTML 은 JSON 이 아니니,
+      // 그 자리(response.url)로 화면째 옮겨 간다.
+      if (response.redirected) return { ok: false, data: {}, moved: response.url };
       return response.json().catch(function () { return {}; }).then(function (data) {
         return { ok: response.ok, data: data };
       });
     });
+  }
+
+  // 응답이 다른 화면으로 가라고 하면 그리로 가고 true.
+  function followed(result) {
+    var target = result.moved || (result.data && result.data.redirect);
+    if (!target) return false;
+    window.location.assign(target);
+    return true;
   }
 
   function show(root, message) {
@@ -150,8 +161,8 @@
         next: root.dataset.next || ""
       });
     }).then(function (done) {
+      if (followed(done)) return;
       if (!done.ok) throw fail(root, done.data);
-      window.location.assign(done.data.redirect);
     });
   }
 
@@ -164,16 +175,14 @@
       return Promise.reject(empty);
     }
     return post(root.dataset.optionsUrl, csrf, { name: name }).then(function (started) {
-      if (started.data && started.data.redirect) {
-        window.location.assign(started.data.redirect);
-        return null;
-      }
+      if (followed(started)) return null;
       if (!started.ok) throw fail(root, started.data);
       return navigator.credentials.create({ publicKey: decodeCreation(started.data) }).then(function (credential) {
         return post(root.dataset.verifyUrl, csrf, { credential: encodeCreated(credential) });
       }).then(function (done) {
+        if (followed(done)) return null;
         if (!done.ok) throw fail(root, done.data);
-        window.location.assign(done.data.redirect);
+        return null;
       });
     });
   }
