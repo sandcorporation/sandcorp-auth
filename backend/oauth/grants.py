@@ -70,6 +70,7 @@ from services.members import (
     MemberScopeRefused,
     MemberTermsPending,
     check_member_grant,
+    is_member,
 )
 from services.oidc import LOGIN_INFO_SCOPES, OPENID, USERINFO_RESOURCE
 from services.signing import random_token
@@ -178,6 +179,14 @@ def social_token(via_social: bool, client: Client, scopes: list[str], resource: 
         raise InvalidGrantError("This grant needs a password + TOTP sign-in.")
 
 
+def passkey_token(via_passkey: bool, user: User, client: Client) -> None:
+    """/token for a code or refresh token from the owner's passkey session (#212): the app's
+    「패스키로 step-up 대신」 switch must still be on (it may have been turned off since); else
+    `invalid_grant`. A member's passkey sign-in never stood in for anything: no check."""
+    if via_passkey and not is_member(user) and not client.passkey_step_up:
+        raise InvalidGrantError("This grant needs a password + TOTP sign-in.")
+
+
 def live_consent(user: User, client: Client, resource: Resource) -> Consent | None:
     return Consent.objects.filter(
         user=user, client=client, resource=resource, revoked_at__isnull=True
@@ -223,6 +232,8 @@ class SandcorpAuthorizationCodeGrant(AuthorizationCodeGrant):  # type: ignore[mi
     issued: AuthorizationCode | None = None
     # Set by the view for the owner's social login session (#100, `services.step_up`).
     via_social: bool = False
+    # Set by the view for a passkey session that counts at this client (#212).
+    via_passkey: bool = False
 
     def validate_authorization_request(self) -> str:
         redirect_uri: str = super().validate_authorization_request()
@@ -263,6 +274,7 @@ class SandcorpAuthorizationCodeGrant(AuthorizationCodeGrant):  # type: ignore[mi
             nonce=str(request.payload.data.get("nonce") or ""),
             auth_time=user.last_login or now,
             via_social=self.via_social,
+            via_passkey=self.via_passkey,
             created_at=now,
         )
         return self.issued
@@ -284,6 +296,7 @@ class SandcorpAuthorizationCodeGrant(AuthorizationCodeGrant):  # type: ignore[mi
             raise InvalidTargetError("'resource' is not the resource of the authorization code.")
         member_token(code.user, self.request.client, code.scope.split(), code.resource)
         social_token(code.via_social, self.request.client, code.scope.split(), code.resource)
+        passkey_token(code.via_passkey, code.user, self.request.client)
 
     def create_token_response(self) -> tuple[int, TokenResponse, Headers]:
         code: AuthorizationCode = self.request.authorization_code
@@ -322,6 +335,7 @@ class SandcorpAuthorizationCodeGrant(AuthorizationCodeGrant):  # type: ignore[mi
             auth_time=code.auth_time,
             nonce=code.nonce or None,
             via_social=code.via_social,
+            via_passkey=code.via_passkey,
         )
         return token
 
@@ -357,6 +371,7 @@ class SandcorpRefreshTokenGrant(RefreshTokenGrant):  # type: ignore[misc]  # no 
             raise InvalidTargetError("'resource' is not the resource of the refresh token.")
         member_token(token.family.user, client, token.scope.split(), token.family.resource)
         social_token(token.via_social, client, token.scope.split(), token.family.resource)
+        passkey_token(token.via_passkey, token.family.user, client)
 
     def authenticate_refresh_token(self, refresh_token: str) -> RefreshToken | None:
         client: Client = self.request.client
@@ -433,6 +448,7 @@ class SandcorpRefreshTokenGrant(RefreshTokenGrant):  # type: ignore[misc]  # no 
             resource=token.family.resource,  # the access token's `aud`, always the family's
             auth_time=token.auth_time,  # OpenID Connect Core 12.2: the original login; no nonce
             via_social=token.via_social,
+            via_passkey=token.via_passkey,
         )
         if "refresh_token" in generated:
             generated["refresh_token"] = successor_refresh_token(self.request.form["refresh_token"])

@@ -224,6 +224,14 @@ def test_owner_social_login_token_is_rejected_by_owner_only_sites(
     assert validate(signer.token(amr=["pwd"]), cache, frozen_clock).via_social is False
 
 
+def test_a_passkey_session_token_is_a_strong_owner_token(
+    signer: Signer, cache: JwksCache, frozen_clock: FrozenClock
+) -> None:
+    """T12 (#210): `amr: ["pop"]` is a passkey session — not a social login, so it passes."""
+    token = validate(signer.token(amr=["pop"]), cache, frozen_clock)
+    assert token.via_social is False
+
+
 def test_owner_social_login_token_is_marked_on_sites_that_take_members(
     signer: Signer, cache: JwksCache, frozen_clock: FrozenClock
 ) -> None:

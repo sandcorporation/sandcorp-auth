@@ -21,13 +21,14 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import IntegrityError, connection
 from django.test import Client
 from sandcorp_kit.core import worker as kit_worker
 from sandcorp_kit.core.models import Outbox
 
-from accounts.models import ExternalIdentity
+from accounts.models import ExternalIdentity, Passkey
 from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import Consent, RefreshTokenFamily, Resource, SigningKey
@@ -36,6 +37,12 @@ from services import audit, throttle
 from services.consents import revoke_consent
 from services.members import ExternalProfile, IdentityTaken, create_member
 from services.merge import merge_member_into_owner
+from services.passkeys import (
+    MAX_PASSKEYS,
+    PasskeyLimit,
+    begin_registration,
+    finish_registration,
+)
 from services.signing import ActiveSigningKeyExists, create_signing_key
 from services.social import SignInResult, link_identity, sign_in, unlink_identity
 from services.webhooks import OUTBOX_TOPIC, set_webhook
@@ -52,6 +59,7 @@ from tests.conftest import (
     refresh,
     use_https,
 )
+from tests.fake_authenticator import FakeAuthenticator
 
 # serialized_rollback: the flush after each test would wipe the resources and scopes that
 # migrations seed; restore them for the next test.
@@ -134,6 +142,34 @@ def test_concurrent_unlinks_leave_the_last_login(db: None) -> None:
 
         assert sorted(type(r).__name__ for r in results) == ["LastIdentity", "NoneType"], results
         assert ExternalIdentity.objects.filter(user=user).count() == 1
+
+
+def test_concurrent_passkey_adds_never_pass_ten(db: None) -> None:
+    user = make_member()
+    for index in range(MAX_PASSKEYS - 1):
+        Passkey.objects.create(
+            user=user,
+            credential_id=f"seed-{index}".encode(),
+            public_key=b"x",
+            user_handle=b"h" * 32,
+            name=f"기기 {index}",
+            created_at=NOW,
+        )
+    # Two adds started while there was room for one; both browsers answer, then both finish.
+    answers = []
+    for _ in range(2):
+        authenticator = FakeAuthenticator(settings.WEBAUTHN_RP_ID, settings.WEBAUTHN_ORIGIN)
+        options, pending = begin_registration(user, "동시")
+        answers.append((dict(pending), authenticator.register(options)))
+
+    def finish_one() -> None:
+        pending, credential = answers.pop()
+        finish_registration(user, pending, credential, ip="")
+
+    results = race(finish_one, threads=2)
+
+    assert sorted(type(r).__name__ for r in results) == ["NoneType", PasskeyLimit.__name__], results
+    assert Passkey.objects.filter(user=user).count() == MAX_PASSKEYS
 
 
 def _consent(owner: User, oauth_client: OAuthClient, resource: Resource) -> Consent:

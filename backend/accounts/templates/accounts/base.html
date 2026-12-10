@@ -11,8 +11,8 @@
 <body>
 <header class="sc-masthead">
   <div class="sc-masthead-row">
-    <a class="sc-brand" href="/">Sandcorp</a>
-    <p class="sc-masthead-meta">{% block masthead_meta %}계정{% endblock %}</p>
+    <a class="sc-brand auth-brand" href="/">{% include "accounts/_mark.html" %}Sandcorp</a>
+    {% block masthead_meta %}{% endblock %}
   </div>
 </header>
 <main class="auth-main">

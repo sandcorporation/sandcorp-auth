@@ -193,9 +193,10 @@ class ClientAdmin(_ClientAdmin):
         "kind",
         "active",
         "allows_members",
+        "passkey_step_up",
         "created_at",
     ]
-    list_filter = ["registered_via", "kind", "active", "allows_members"]
+    list_filter = ["registered_via", "kind", "active", "allows_members", "passkey_step_up"]
     search_fields = ["name", "client_id"]
     ordering = ["-created_at"]
 

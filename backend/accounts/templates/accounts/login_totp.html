@@ -2,15 +2,17 @@
 {% block title %}인증 코드{% endblock %}
 {% block content %}
 <h1>인증 코드</h1>
+{% if app_name %}<p class="auth-lead" data-slot="login-app"><strong>{{ app_name }}</strong>에 로그인합니다.</p>{% endif %}
+{% include "accounts/_account_line.html" %}
 <p class="auth-lead">인증 앱에 뜬 6자리 코드를 넣어 주세요.</p>
-{% if error %}<div class="sc-alert sc-alert--error auth-alert" role="alert"><span class="sc-alert-title">{{ error_title }}</span>{{ error }}</div>{% endif %}
+{% if error %}{% include "accounts/_alert.html" with kind="error" title=error_title body=error %}{% endif %}
 <form method="post" class="auth-form">
   {% csrf_token %}
   <div class="sc-field{% if error %} sc-field--error{% endif %}">
     <label class="sc-field-label" for="code">코드</label>
-    <input class="sc-input auth-code" type="text" id="code" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" required autofocus{% if error %} aria-invalid="true"{% endif %}>
+    <input class="sc-input auth-code" type="text" id="code" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" placeholder="000000" required autofocus{% if error %} aria-invalid="true"{% endif %}>
   </div>
-  <button class="sc-btn sc-btn--accent sc-btn--block" type="submit">로그인</button>
+  <button class="sc-btn sc-btn--accent sc-btn--block" type="submit">확인</button>
 </form>
 <form method="post" action="/logout" class="auth-subtle">{% csrf_token %}<button type="submit" class="auth-link-button">처음으로</button></form>
 {% endblock %}

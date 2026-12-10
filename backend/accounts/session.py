@@ -20,12 +20,16 @@ from django.utils.http import url_has_allowed_host_and_scheme
 OWNER_ENROLLMENT_NOTICE = (
     "대표 계정은 비밀번호와 OTP 등록을 먼저 마쳐야 합니다. 비밀번호로 로그인해 OTP를 등록해 주세요."
 )
+# Why a step-up screen was reached (`why` of `/login`, wording only): changing passkeys (#217).
+STEP_UP_WHY = "passkey"
 LOGGED_OUT_NOTICE = "로그아웃했습니다."
 # The `extra_tags` of a message meant for the login screen: the screen shows only these and
 # leaves the rest (「내 계정」 saves, admin actions) for the screen they were written for (#141).
 LOGIN_MESSAGE_TAG = "login"
 PENDING_USER_KEY = "accounts.pending_user_id"
 NEXT_KEY = "accounts.next"
+# The app a password step was for (its name, for the OTP screen of a step-up), #216.
+PENDING_APP_KEY = "accounts.pending_app"
 
 
 def add_login_notice(request: HttpRequest, text: str) -> None:

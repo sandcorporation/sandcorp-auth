@@ -4,6 +4,7 @@
 the screen.
 """
 
+from typing import Any
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -15,7 +16,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from accounts.models import ExternalIdentity, TermsAgreement
+from accounts.models import ExternalIdentity, Passkey, TermsAgreement
 from accounts.session import OWNER_ENROLLMENT_NOTICE, add_login_notice, safe_next
 from adapters.clock import get_clock
 from core.http import client_ip
@@ -33,6 +34,7 @@ from services.members import (
     provider_name,
     set_member_email,
 )
+from services.passkeys import MAX_PASSKEYS
 from services.social import (
     ACCOUNT_HOME,
     PENDING_SECONDS,
@@ -323,20 +325,43 @@ def _member_or_403(request: HttpRequest) -> User:
     return user
 
 
-@login_required
-@require_GET
-def account(request: HttpRequest) -> HttpResponse:
-    """「내 계정」: the member's sign-in methods (link / unlink), account email, connected apps
-    (disconnect) and the way into withdrawal (#39). The owner (#100) sees only its sign-in
-    methods, after a recent password + TOTP."""
-    try:
-        user = _holder_or_403(request)
-    except _StepUp:
-        return _step_up()
+# The `extra_tags` of the notice after a rename: the row whose 「이름 바꾸기」 button gets the
+# focus back (`passkey.js`), `focus-passkey:<pk>` (#217).
+FOCUS_PASSKEY_TAG = "focus-passkey:"
+
+
+def _notices(request: HttpRequest) -> list[dict[str, str]]:
+    """The queued messages as the page shows them: kind, text, and the passkey row to focus."""
+    out: list[dict[str, str]] = []
+    for message in messages.get_messages(request):
+        tags = message.extra_tags or ""
+        row = tags[len(FOCUS_PASSKEY_TAG) :] if tags.startswith(FOCUS_PASSKEY_TAG) else ""
+        out.append(
+            {
+                "kind": "error" if message.level_tag == "error" else "ok",
+                "text": str(message),
+                "focus_passkey": row,
+            }
+        )
+    return out
+
+
+def render_account(
+    request: HttpRequest,
+    user: User,
+    *,
+    rename_error: dict[str, Any] | None = None,
+    status: int = 200,
+) -> HttpResponse:
+    """The 「내 계정」 page. `rename_error` ({pk, value, message}) opens that passkey's rename
+    form with the message under the field (a name refused, #217)."""
     is_owner = not is_member(user)
     linked = list(ExternalIdentity.objects.filter(user_id=user.pk).order_by("linked_at", "pk"))
+    passkey_list = list(Passkey.objects.filter(user_id=user.pk).order_by("created_at", "pk"))
     linked_providers = {identity.provider for identity in linked}
-    context = {
+    context: dict[str, Any] = {
+        "notices": _notices(request),
+        "rename_error": rename_error,
         "display_name": user.first_name,
         "email": user.email,
         "email_verified": member_email_verified(user),
@@ -351,6 +376,9 @@ def account(request: HttpRequest) -> HttpResponse:
             for p in configured_providers().values()
             if p.name not in linked_providers
         ],
+        "passkeys": passkey_list,
+        "passkey_limit": len(passkey_list) >= MAX_PASSKEYS,
+        "passkey_max": MAX_PASSKEYS,
         "apps": [] if is_owner else connected_apps(user),
         "agreements": []
         if is_owner
@@ -360,7 +388,20 @@ def account(request: HttpRequest) -> HttpResponse:
             .order_by("agreed_at", "pk")
         ),
     }
-    return render(request, "accounts/account.html", context)
+    return render(request, "accounts/account.html", context, status=status)
+
+
+@login_required
+@require_GET
+def account(request: HttpRequest) -> HttpResponse:
+    """「내 계정」: the member's sign-in methods (link / unlink), account email, connected apps
+    (disconnect) and the way into withdrawal (#39). The owner (#100) sees only its sign-in
+    methods, after a recent password + TOTP."""
+    try:
+        user = _holder_or_403(request)
+    except _StepUp:
+        return _step_up()
+    return render_account(request, user)
 
 
 @login_required

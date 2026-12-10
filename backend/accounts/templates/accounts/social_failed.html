@@ -3,15 +3,15 @@
 {% block content %}
 <h1>로그인하지 못했습니다</h1>
 {% if reason == "cancelled" %}
-<div class="sc-alert auth-alert" role="status"><span class="sc-alert-title">안내</span>로그인을 취소했습니다.</div>
+{% include "accounts/_alert.html" with kind="info" title="안내" body="로그인을 취소했습니다." %}
 {% elif reason == "locked" %}
-<div class="sc-alert sc-alert--error auth-alert" role="alert"><span class="sc-alert-title">잠시 멈춤</span>{{ locked_message }}</div>
+{% include "accounts/_alert.html" with kind="error" title="잠시 멈춤" body=locked_message %}
 {% elif reason == "pending_login_expired" %}
-<div class="sc-alert auth-alert" role="status"><span class="sc-alert-title">안내</span>로그인 시간이 지났습니다. 처음부터 다시 시도하세요.</div>
+{% include "accounts/_alert.html" with kind="info" title="안내" body="로그인 시간이 지났습니다. 처음부터 다시 시도하세요." %}
 {% elif reason == "no_pending_login" %}
-<div class="sc-alert auth-alert" role="status"><span class="sc-alert-title">안내</span>진행 중인 로그인이 없습니다. 로그인을 처음부터 다시 시작하세요.</div>
+{% include "accounts/_alert.html" with kind="info" title="안내" body="진행 중인 로그인이 없습니다. 로그인을 처음부터 다시 시작하세요." %}
 {% else %}
-<div class="sc-alert sc-alert--error auth-alert" role="alert"><span class="sc-alert-title">오류</span>로그인 제공자의 응답을 확인하지 못했습니다. 처음부터 다시 시도하세요.</div>
+{% include "accounts/_alert.html" with kind="error" title="오류" body="로그인 제공자의 응답을 확인하지 못했습니다. 처음부터 다시 시도하세요." %}
 {% endif %}
-<a class="sc-btn sc-btn--accent sc-btn--block" href="{{ login_url }}">로그인 화면으로</a>
+<div class="auth-stack"><a class="sc-btn sc-btn--accent sc-btn--block" href="{{ login_url }}">로그인 화면으로</a></div>
 {% endblock %}

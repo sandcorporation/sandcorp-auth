@@ -1,0 +1,5 @@
+<div class="sc-field{% if error %} sc-field--error{% endif %}" data-name-field>
+  <label class="sc-field-label" for="{{ field_id }}">{{ label }}</label>
+  <input class="sc-input" type="text" id="{{ field_id }}" name="name" value="{{ value }}" maxlength="50" autocomplete="off"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if error %} aria-invalid="true" aria-describedby="{{ field_id }}-error" autofocus{% endif %} data-name-input>
+  <p class="sc-field-error" id="{{ field_id }}-error" data-name-error{% if not error %} hidden{% endif %}>{{ error }}</p>
+</div>

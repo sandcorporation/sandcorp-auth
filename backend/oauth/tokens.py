@@ -44,7 +44,7 @@ from services.members import (
 )
 from services.oidc import OPENID, issue_id_token
 from services.signing import b64url, random_token
-from services.step_up import SOCIAL_AMR, member_level
+from services.step_up import PASSKEY_AMR, SOCIAL_AMR, member_level
 from services.tokens import issue_access_token
 
 REFRESH_TOKEN_BYTES = 32
@@ -132,10 +132,12 @@ class SandcorpTokenGenerator(BearerTokenGenerator):  # type: ignore[misc]  # no 
         auth_time: datetime | None = None,
         nonce: str | None = None,
         via_social: bool = False,
+        via_passkey: bool = False,
     ) -> TokenResponse:
         """`auth_time` (the owner's login) and `nonce` go into the ID token, which is made
         only when the scope has `openid`. `via_social` (the owner's social login session,
         #100): only a member-level grant, and `amr: ["fed"]` in the access and ID tokens.
+        `via_passkey` (a passkey session, #212): `amr: ["pop"]` there, for the owner and members.
         A machine client (#76) gets a token for itself: no account,
         `sub` = `client:<client_id>`, `acct` = `machine`, never a refresh token."""
         if client.kind == Client.Kind.MACHINE:
@@ -159,6 +161,7 @@ class SandcorpTokenGenerator(BearerTokenGenerator):  # type: ignore[misc]  # no 
         social = via_social and not member
         if social and not member_level(client, granted, resource):
             raise RuntimeError("refusing an owner-only grant from a social login session")
+        amr = SOCIAL_AMR if social else PASSKEY_AMR if via_passkey else None
         own = set(resource.scopes.filter(name__in=granted).values_list("name", flat=True))
         token = TokenResponse(
             access_token=issue_access_token(
@@ -167,7 +170,7 @@ class SandcorpTokenGenerator(BearerTokenGenerator):  # type: ignore[misc]  # no 
                 client_id=client.client_id,
                 scopes=[name for name in granted if name in own],
                 acct=MEMBER if member else None,
-                amr=SOCIAL_AMR if social else None,
+                amr=amr,
             ),
             token_type="Bearer",
             expires_in=int(settings.ACCESS_TOKEN_LIFETIME.total_seconds()),
@@ -184,7 +187,7 @@ class SandcorpTokenGenerator(BearerTokenGenerator):  # type: ignore[misc]  # no 
                 scopes=granted,
                 auth_time=auth_time,
                 nonce=nonce,
-                amr=SOCIAL_AMR if social else None,
+                amr=amr,
             )
         return token
 
@@ -254,6 +257,7 @@ def store_refresh_token(
     jti: str = "",
     auth_time: datetime | None = None,
     via_social: bool = False,
+    via_passkey: bool = False,
 ) -> RefreshToken:
     now = get_clock().now()
     return RefreshToken.objects.create(
@@ -263,6 +267,7 @@ def store_refresh_token(
         jti=jti,
         auth_time=auth_time,
         via_social=via_social,
+        via_passkey=via_passkey,
         issued_at=now,
         expires_at=now + settings.REFRESH_TOKEN_LIFETIME,
     )

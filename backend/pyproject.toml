@@ -17,6 +17,7 @@ dependencies = [
     "mysqlclient>=2.3.0",
     "sentry-sdk[django]>=2.74.0",
     "sandcorp-kit",
+    "webauthn>=3,<4",
 ]
 
 [dependency-groups]

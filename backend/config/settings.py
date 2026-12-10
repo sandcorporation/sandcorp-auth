@@ -3,6 +3,7 @@
 import os
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -115,6 +116,14 @@ USE_TZ = True
 
 # The service's absolute base URL; later the JWT `iss`.
 SITE_URL = env("SITE_URL", "https://auth.sandcorp.co.kr").rstrip("/")
+
+# Passkeys (#210): the relying party id (a registrable domain suffix of the site's host) and the
+# one origin a response may come from. Either left empty comes from `SITE_URL`. A passkey is
+# bound to the rp id: changing it later makes every registered passkey unusable.
+WEBAUTHN_RP_ID = env("WEBAUTHN_RP_ID") or (urlsplit(SITE_URL).hostname or "")
+WEBAUTHN_ORIGIN = env("WEBAUTHN_ORIGIN").rstrip("/") or (
+    f"{urlsplit(SITE_URL).scheme}://{urlsplit(SITE_URL).netloc}"
+)
 
 # Social login (#36). A provider with an empty id or secret is off: no button, its routes 404.
 # Callback URIs to register: SITE_URL + /login/google/callback, /login/kakao/callback,

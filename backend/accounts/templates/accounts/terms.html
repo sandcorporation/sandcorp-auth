@@ -1,18 +1,18 @@
 {% extends "accounts/base.html" %}
 {% load static %}
 {% block title %}약관 동의{% endblock %}
-{% block masthead_meta %}가입{% endblock %}
+{% block masthead_meta %}<p class="sc-masthead-meta">가입</p>{% endblock %}
 {% block content %}
 <h1>약관 동의</h1>
 {% if unavailable %}
-<div class="sc-alert auth-alert" role="status" data-slot="terms-unavailable"><span class="sc-alert-title">안내</span>지금은 가입을 받을 수 없습니다. 잠시 뒤 다시 시도해 주세요.</div>
+{% include "accounts/_alert.html" with kind="info" title="안내" body="지금은 가입을 받을 수 없습니다. 잠시 뒤 다시 시도해 주세요." slot="terms-unavailable" %}
 <div class="auth-stack" data-slot="terms-unavailable-actions">
   {% if next %}<a class="sc-btn sc-btn--secondary sc-btn--block" href="/">홈으로</a>{% endif %}
   <form method="post" action="/logout">{% csrf_token %}<button class="sc-btn sc-btn--secondary sc-btn--block" type="submit">로그아웃</button></form>
 </div>
 {% else %}
 <p class="auth-lead">Sandcorp 계정을 쓰려면 아래 필수 항목에 모두 동의해 주세요.</p>
-{% if error %}<div class="sc-alert sc-alert--error auth-alert" role="alert"><span class="sc-alert-title">동의가 필요합니다</span>{{ error }}</div>{% endif %}
+{% if error %}{% include "accounts/_alert.html" with kind="error" title="동의가 필요합니다" body=error %}{% endif %}
 <form method="post" action="/terms" data-slot="terms-form">
   {% csrf_token %}
   <input type="hidden" name="next" value="{{ next }}">

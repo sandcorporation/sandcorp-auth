@@ -217,6 +217,8 @@ def _migrate(targets: list[tuple[str, str]]) -> Any:
 def test_the_migration_chain_seals_fernet_rows_and_leaves_kid_and_jwks_alone(
     client: HttpClient, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # Made before going back: the current model has columns the old schema lacks (#212).
+    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
     apps = _migrate(BEFORE_SEALING)
     fernet_signing_key(apps)
     owner = User.objects.create(username="owner-chain")
@@ -224,7 +226,6 @@ def test_the_migration_chain_seals_fernet_rows_and_leaves_kid_and_jwks_alone(
     device = apps.get_model("accounts", "TotpDevice").objects.create(
         user_id=owner.pk, secret_encrypted=fernet(totp_secret.encode()), created_at=NOW
     )
-    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
     apps.get_model("oauth", "Client").objects.filter(pk=site.pk).update(
         webhook_url="https://site.example/hook", webhook_secret_encrypted=fernet(b"hook-secret")
     )
@@ -313,9 +314,10 @@ def test_the_drop_migrations_stop_at_a_row_that_has_no_sealed_value() -> None:
 def test_the_drop_migration_checks_the_webhook_secret_of_a_client_that_has_a_webhook() -> None:
     """A client with a URL and no sealed secret stops the migration; a client without a webhook
     (empty sealed column, the usual case) does not."""
-    _migrate(PREVIOUS)  # one step back: the Fernet columns are still in the database
+    # Made before going back: the current model has columns the old schema lacks (#212).
     create_confidential_client("plain", ["https://plain.example/cb"], actor="test")  # no webhook
     hooked = create_confidential_client("hooked", ["https://hooked.example/cb"], actor="t").client
+    _migrate(PREVIOUS)  # one step back: the Fernet columns are still in the database
     Client.objects.filter(pk=hooked.pk).update(webhook_url="https://hooked.example/hook")
     try:
         with pytest.raises(RuntimeError, match="webhook URL and no sealed webhook secret"):
