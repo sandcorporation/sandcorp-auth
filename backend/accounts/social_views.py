@@ -33,6 +33,7 @@ from services.members import (
     provider_name,
     set_member_email,
 )
+from services.passkeys import MAX_PASSKEYS
 from services.social import (
     ACCOUNT_HOME,
     PENDING_SECONDS,
@@ -335,6 +336,7 @@ def account(request: HttpRequest) -> HttpResponse:
         return _step_up()
     is_owner = not is_member(user)
     linked = list(ExternalIdentity.objects.filter(user_id=user.pk).order_by("linked_at", "pk"))
+    passkey_list = list(Passkey.objects.filter(user_id=user.pk).order_by("created_at", "pk"))
     linked_providers = {identity.provider for identity in linked}
     context = {
         "display_name": user.first_name,
@@ -351,7 +353,9 @@ def account(request: HttpRequest) -> HttpResponse:
             for p in configured_providers().values()
             if p.name not in linked_providers
         ],
-        "passkeys": list(Passkey.objects.filter(user_id=user.pk).order_by("created_at", "pk")),
+        "passkeys": passkey_list,
+        "passkey_limit": len(passkey_list) >= MAX_PASSKEYS,
+        "passkey_max": MAX_PASSKEYS,
         "apps": [] if is_owner else connected_apps(user),
         "agreements": []
         if is_owner

@@ -12,7 +12,8 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
-from django.http import HttpRequest, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.shortcuts import redirect
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
@@ -31,6 +32,7 @@ LOGIN_PENDING_KEY = "accounts.passkey_login"
 REGISTER_PENDING_KEY = "accounts.passkey_register"
 REGISTER_FAILED = "패스키를 등록하지 못했습니다. 다시 시도하세요."
 NAME_INVALID = "패스키 이름은 1자 이상 50자 이하로 입력하세요."
+LIMIT_MESSAGE = f"패스키는 {passkeys.MAX_PASSKEYS}개까지 등록할 수 있습니다."
 
 
 def _body(request: HttpRequest) -> dict[str, Any]:
@@ -95,6 +97,8 @@ def register_options(request: HttpRequest) -> JsonResponse:
         options, pending = passkeys.begin_registration(user, str(_body(request).get("name", "")))
     except passkeys.InvalidName:
         return _error(NAME_INVALID)
+    except passkeys.PasskeyLimit:
+        return _error(LIMIT_MESSAGE)
     request.session[REGISTER_PENDING_KEY] = dict(pending)
     return JsonResponse(options)
 
@@ -113,7 +117,48 @@ def register_finish(request: HttpRequest) -> JsonResponse:
         passkey = passkeys.finish_registration(
             user, pending, credential if isinstance(credential, dict) else {}, ip=client_ip(request)
         )
+    except passkeys.PasskeyLimit:
+        return _error(LIMIT_MESSAGE)
     except passkeys.PasskeyFailed:
         return _error(REGISTER_FAILED)
     messages.success(request, f"패스키 「{passkey.name}」를 추가했습니다.")
     return JsonResponse({"redirect": "/account"})
+
+
+def _step_up_redirect() -> HttpResponse:
+    return redirect("/login?" + urlencode({"next": "/account"}))
+
+
+@login_required
+@require_POST
+def rename(request: HttpRequest, passkey_id: int) -> HttpResponse:
+    try:
+        user = _holder_or_403(request)
+    except _StepUp:
+        return _step_up_redirect()
+    try:
+        passkey = passkeys.rename(
+            user, passkey_id, str(request.POST.get("name", "")), ip=client_ip(request)
+        )
+    except passkeys.InvalidName:
+        messages.error(request, NAME_INVALID)
+    except passkeys.PasskeyNotFound as error:
+        raise Http404("no such passkey") from error
+    else:
+        messages.success(request, f"패스키 이름을 「{passkey.name}」(으)로 바꿨습니다.")
+    return redirect("/account")
+
+
+@login_required
+@require_POST
+def remove(request: HttpRequest, passkey_id: int) -> HttpResponse:
+    try:
+        user = _holder_or_403(request)
+    except _StepUp:
+        return _step_up_redirect()
+    try:
+        passkey = passkeys.remove(user, passkey_id, ip=client_ip(request))
+    except passkeys.PasskeyNotFound as error:
+        raise Http404("no such passkey") from error
+    messages.success(request, f"패스키 「{passkey.name}」를 지웠습니다.")
+    return redirect("/account")

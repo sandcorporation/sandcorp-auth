@@ -40,6 +40,22 @@
     <li>
       <span><span class="sc-list-title">{{ k.name }}</span>
         <span class="auth-meta-text auth-scope-desc">{{ k.created_at|date:"Y-m-d" }} 등록{% if k.last_used_at %} · 마지막 사용 {{ k.last_used_at|date:"Y-m-d" }}{% endif %}</span></span>
+      <span class="auth-inline">
+        <details>
+          <summary class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 이름 바꾸기">이름 바꾸기</summary>
+          <form method="post" action="/account/passkeys/{{ k.pk }}/rename">{% csrf_token %}
+            <input class="sc-input" type="text" name="name" value="{{ k.name }}" maxlength="50" autocomplete="off" required aria-label="패스키 「{{ k.name }}」 새 이름">
+            <button type="submit" class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 새 이름 저장">저장</button>
+          </form>
+        </details>
+        <details>
+          <summary class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 지우기">지우기</summary>
+          <form method="post" action="/account/passkeys/{{ k.pk }}/remove">{% csrf_token %}
+            <p class="auth-meta-text">지우면 이 패스키를 가진 기기로는 로그인할 수 없습니다. 되돌릴 수 없습니다.</p>
+            <button type="submit" class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 지우기 확인">지우기 확인</button>
+          </form>
+        </details>
+      </span>
     </li>
     {% endfor %}
   </ul>
@@ -49,9 +65,10 @@
   <div class="auth-stack auth-subtle" data-passkey-register data-options-url="/account/passkeys/options" data-verify-url="/account/passkeys" data-csrf="{{ csrf_token }}" data-failed="패스키를 등록하지 못했습니다. 다시 시도하세요.">
     <div class="sc-field" data-passkey-ui hidden>
       <label class="sc-field-label" for="passkey-name">패스키 이름</label>
-      <input class="sc-input" type="text" id="passkey-name" name="name" maxlength="50" autocomplete="off" required>
+      <input class="sc-input" type="text" id="passkey-name" name="name" maxlength="50" autocomplete="off" required{% if passkey_limit %} disabled{% endif %}>
     </div>
-    <button type="button" class="sc-btn sc-btn--secondary" data-passkey-action data-passkey-ui hidden>패스키 추가</button>
+    <button type="button" class="sc-btn sc-btn--secondary" data-passkey-action data-passkey-ui hidden{% if passkey_limit %} disabled{% endif %}>패스키 추가</button>
+    {% if passkey_limit %}<p class="auth-meta-text">패스키는 {{ passkey_max }}개까지 등록할 수 있습니다.</p>{% endif %}
     <p class="auth-meta-text" data-passkey-unsupported hidden>이 브라우저에서는 패스키를 쓸 수 없습니다.</p>
     <p class="auth-meta-text" role="alert" data-passkey-error hidden></p>
   </div>

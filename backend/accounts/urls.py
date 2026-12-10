@@ -22,6 +22,8 @@ urlpatterns = [
         "account/passkeys/options", passkey_views.register_options, name="passkey_register_options"
     ),
     path("account/passkeys", passkey_views.register_finish, name="passkey_register"),
+    path("account/passkeys/<int:passkey_id>/rename", passkey_views.rename, name="passkey_rename"),
+    path("account/passkeys/<int:passkey_id>/remove", passkey_views.remove, name="passkey_remove"),
     path("account/withdraw", social_views.withdraw, name="withdraw"),
     path("account/email", social_views.set_email, name="account_email"),
     path("account/apps/<int:client_pk>/disconnect", social_views.disconnect, name="app_disconnect"),

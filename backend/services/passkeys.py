@@ -58,6 +58,7 @@ RP_NAME: Final = "Sandcorp"
 FALLBACK_LABEL: Final = "Sandcorp 계정"
 CHALLENGE_SECONDS: Final = 5 * 60
 NAME_MAX: Final = 50
+MAX_PASSKEYS: Final = 10
 USER_HANDLE_BYTES: Final = 32
 ALGORITHMS: Final = [
     COSEAlgorithmIdentifier.ECDSA_SHA_256,
@@ -90,6 +91,14 @@ class PasskeyFailed(Exception):
 
 class InvalidName(Exception):
     """The passkey name is empty or longer than `NAME_MAX`."""
+
+
+class PasskeyLimit(Exception):
+    """The account already has `MAX_PASSKEYS` passkeys."""
+
+
+class PasskeyNotFound(Exception):
+    """No passkey with that pk belongs to the account."""
 
 
 class LoginLocked(Exception):
@@ -142,8 +151,10 @@ def _user_handle(user: User) -> bytes:
 
 def begin_registration(user: User, name: str) -> tuple[dict[str, Any], PendingRegistration]:
     """Options for `navigator.credentials.create()` and the pending record to keep.
-    Raises InvalidName."""
+    Raises InvalidName, PasskeyLimit (the end of the add checks again, under the account lock)."""
     name = clean_name(name)
+    if Passkey.objects.filter(user_id=user.pk).count() >= MAX_PASSKEYS:
+        raise PasskeyLimit
     challenge, handle = _challenge(), _user_handle(user)
     existing = Passkey.objects.filter(user_id=user.pk).order_by("pk")
     options = generate_registration_options(
@@ -199,8 +210,8 @@ def finish_registration(
     user: User, pending_value: object, credential: Mapping[str, Any], *, ip: str
 ) -> Passkey:
     """Check the browser's attestation against the pending record and keep the passkey.
-    Raises PasskeyFailed. The pending record is spent by the caller (taken out of the session)
-    before this is called."""
+    Raises PasskeyFailed, PasskeyLimit. The pending record is spent by the caller (taken out of
+    the session) before this is called."""
     pending = _read_pending_registration(pending_value, user)
     try:
         verified = verify_registration_response(
@@ -218,6 +229,8 @@ def finish_registration(
             lock_account(user.pk)  # the account first (`services.locks`)
             if not User.objects.filter(pk=user.pk, is_active=True).exists():
                 raise PasskeyFailed("account_inactive")
+            if Passkey.objects.filter(user_id=user.pk).count() >= MAX_PASSKEYS:
+                raise PasskeyLimit
             passkey = Passkey.objects.create(
                 user=user,
                 credential_id=verified.credential_id,
@@ -236,6 +249,47 @@ def finish_registration(
         actor=user.get_username(),
         ip=ip,
         detail={"passkey_id": passkey.pk},
+    )
+    return passkey
+
+
+def rename(user: User, passkey_id: int, name: str, *, ip: str) -> Passkey:
+    """Give the account's passkey a new name. Raises InvalidName, PasskeyNotFound (not this
+    account's). Audited only when the name changed."""
+    name = clean_name(name)
+    with transaction.atomic():
+        lock_account(user.pk)
+        passkey = Passkey.objects.filter(pk=passkey_id, user_id=user.pk).first()
+        if passkey is None:
+            raise PasskeyNotFound(str(passkey_id))
+        changed = passkey.name != name
+        if changed:
+            passkey.name = name
+            passkey.save(update_fields=["name"])
+    if changed:
+        audit.record(
+            audit.PASSKEY_RENAMED,
+            actor=user.get_username(),
+            ip=ip,
+            detail={"passkey_id": passkey.pk},
+        )
+    return passkey
+
+
+def remove(user: User, passkey_id: int, *, ip: str) -> Passkey:
+    """Delete the account's passkey. Raises PasskeyNotFound (not this account's, or already
+    gone)."""
+    with transaction.atomic():
+        lock_account(user.pk)
+        passkey = Passkey.objects.filter(pk=passkey_id, user_id=user.pk).first()
+        if passkey is None:
+            raise PasskeyNotFound(str(passkey_id))
+        passkey.delete()
+    audit.record(
+        audit.PASSKEY_REMOVED,
+        actor=user.get_username(),
+        ip=ip,
+        detail={"passkey_id": passkey_id},
     )
     return passkey
 
