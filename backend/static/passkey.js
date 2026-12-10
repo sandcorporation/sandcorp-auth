@@ -213,6 +213,7 @@
     renameButton.addEventListener("click", function () {
       nameError(field, "");
       open(renameForm, renameButton, input);
+      input.select();
     });
     deleteButton.addEventListener("click", function () {
       open(confirmBox, deleteButton, confirmBox.querySelector("[data-passkey-cancel]"));
