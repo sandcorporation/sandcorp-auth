@@ -28,7 +28,7 @@ from services.oidc import (
     verify_userinfo_token,
 )
 from services.signing import published_jwks
-from services.step_up import is_weak_owner_session, member_level
+from services.step_up import is_weak_owner_session, member_level, passkey_session
 
 
 @require_GET
@@ -156,6 +156,10 @@ def authorize(request: HttpRequest) -> HttpResponse:
         if not member_level(client, grant.scopes, grant.resource):
             return redirect("/login?" + urlencode({"next": request.get_full_path()}))
         grant.via_social = True
+    elif passkey_session(request, client):
+        # A passkey session that counts at this app (its switch is on, #212): the code and the
+        # refresh tokens remember it, the tokens carry `amr: ["pop"]`.
+        grant.via_passkey = True
     consent = live_consent(user, client, grant.resource)
     ip = client_ip(request)
     if request.method == "GET":

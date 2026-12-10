@@ -14,7 +14,6 @@ from django.test import Client
 
 from accounts.models import Passkey
 from audit.models import AuditEvent
-from oauth.models import Client as OAuthClient
 from services import audit
 from services.owner import reset_owner_totp
 from services.step_up import PASSKEY_AUTH_KEY, STRONG_AUTH_KEY
@@ -258,27 +257,6 @@ def test_a_social_login_drops_the_passkey_mark(
     assert response.status_code == 302
     assert "_auth_user_id" in browser.session
     assert PASSKEY_AUTH_KEY not in browser.session and STRONG_AUTH_KEY not in browser.session
-
-
-def test_a_passkey_session_does_not_open_an_apps_authorize_yet(
-    client: Client,
-    owner_passkey: Passkey,
-    fake_authenticator: FakeAuthenticator,
-    members_app: OAuthClient,  # noqa: F811
-) -> None:
-    """No app opts in to a passkey in place of password + TOTP before the per-app switch
-    (#212): `/authorize` sends the owner to the login, and the login shows the step-up screen
-    (no passkey button) instead of sending the owner back."""
-    use_https(client)
-    sign_in(client, fake_authenticator)
-    app_url = member_level_url(members_app, scope="admin")
-    response = client.get(app_url)
-    assert response.status_code == 302 and response["Location"].startswith("/login?")
-
-    page = client.get(response["Location"])
-    assert page.status_code == 200
-    html = page.content.decode()
-    assert 'data-slot="step-up"' in html and not passkey_buttons(html)
 
 
 # --- bad answers -----------------------------------------------------------------------------

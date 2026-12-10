@@ -9,7 +9,8 @@ Without a strong session the owner gets only what a member could get: a member-l
 (`member_level`: a client that allows members, scopes within `member_scopes(resource)`).
 Everything else — the admin screens, owner-only clients and scopes — sends the owner to the
 password + TOTP screen first (step-up) and back afterwards. Codes and refresh tokens issued in
-such a session are marked `via_social`, and their tokens carry `amr: ["fed"]`.
+such a session are marked `via_social`, and their tokens carry `amr: ["fed"]`. Those from a
+passkey session are marked `via_passkey` and carry `amr: ["pop"]` (#212).
 
 A passkey sign-in (#210) is the third kind: `mark_passkey` keeps its time (`PASSKEY_AUTH_KEY`) and
 drops the password + TOTP mark, and `mark_strong` drops the passkey mark; a social login drops
@@ -32,6 +33,8 @@ STRONG_AUTH_KEY: Final = "accounts.strong_auth_at"
 PASSKEY_AUTH_KEY: Final = "accounts.passkey_auth_at"
 # RFC 8176 "fed": the sign-in was a federated (social) login.
 SOCIAL_AMR: Final = ("fed",)
+# RFC 8176 "pop": proof of possession of a key — a passkey sign-in (device-bound or synced).
+PASSKEY_AMR: Final = ("pop",)
 
 
 def step_up_seconds() -> int:
@@ -74,9 +77,9 @@ def has_passkey_auth(request: HttpRequest) -> bool:
 
 
 def passkey_opens_app(client: Client) -> bool:
-    """Whether a passkey session stands in for password + TOTP at this app's `/authorize`.
-    No app opts in yet: the per-app switch (`Client.passkey_step_up`) is #212."""
-    return False
+    """Whether a passkey session stands in for password + TOTP at this app's `/authorize`:
+    the app's switch (`Client.passkey_step_up`, 「패스키로 step-up 대신」)."""
+    return client.passkey_step_up
 
 
 def is_strong_session(request: HttpRequest, client: Client | None = None) -> bool:
@@ -97,6 +100,13 @@ def is_weak_owner_session(request: HttpRequest, client: Client | None = None) ->
         and not is_member(user)
         and not is_strong_session(request, client)
     )
+
+
+def passkey_session(request: HttpRequest, client: Client) -> bool:
+    """The session that is asking at `client`'s `/authorize` is a passkey one that counts there:
+    a live passkey mark (never together with a password + TOTP mark) at an app whose switch is
+    on. A code issued now is `via_passkey`."""
+    return has_passkey_auth(request) and not has_strong_auth(request) and passkey_opens_app(client)
 
 
 def member_level(client: Client, scopes: list[str], resource: Resource) -> bool:

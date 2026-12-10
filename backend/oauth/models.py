@@ -150,6 +150,14 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
         help_text="켜면 대표 말고 일반 사용자(소셜 로그인 계정)도 이 클라이언트로 로그인한다. "
         "일반 사용자는 login·openid·profile·email 스코프만 받는다.",
     )
+    # "패스키로 step-up 대신" (#212, spec #210): the owner's passkey session stands in for
+    # password + TOTP at this app's `/authorize`. Off: the owner types password + TOTP again.
+    passkey_step_up = models.BooleanField(
+        "패스키로 step-up 대신",
+        default=True,
+        help_text="켜면 패스키로 들어온 대표에게 비밀번호+OTP를 다시 묻지 않는다. "
+        "끄면 이 앱에서는 패스키로 들어와도 비밀번호+OTP를 다시 묻는다.",
+    )
     # user.deleted webhook (#39, ADR 0004): where to POST it, and the HMAC secret sealed
     # in `webhook_secret_sealed` (HMAC needs the secret itself, so it is not hashed).
     webhook_url = models.URLField(
@@ -311,6 +319,9 @@ class AuthorizationCode(AuthorizationCodeMixin, models.Model):  # type: ignore[m
     # Issued to the owner in a session signed in with a social login, without a recent
     # password + TOTP (#100): only member-level grants, and its tokens carry `amr: ["fed"]`.
     via_social = models.BooleanField(default=False)
+    # Issued in a session signed in with a passkey (#212): its tokens carry `amr: ["pop"]`, and
+    # `/token` asks again that the client's `passkey_step_up` is still on (the owner).
+    via_passkey = models.BooleanField(default=False)
     created_at = models.DateTimeField()
 
     used_at = models.DateTimeField(null=True, blank=True)
@@ -387,6 +398,8 @@ class RefreshToken(TokenMixin, models.Model):  # type: ignore[misc]  # authlib h
     auth_time = models.DateTimeField(null=True, blank=True)
     # Descends from a `via_social` code (#100); every successor keeps it.
     via_social = models.BooleanField(default=False)
+    # Descends from a `via_passkey` code (#212); every successor keeps it.
+    via_passkey = models.BooleanField(default=False)
     issued_at = models.DateTimeField()
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True, blank=True)

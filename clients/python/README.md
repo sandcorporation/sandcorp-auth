@@ -27,7 +27,7 @@ sandcorp-authkit = { git = "ssh://git@github.com/sandcorporation/sandcorp-auth.g
 | 이름 | 무엇 |
 |---|---|
 | `validate_access_token(token, *, issuer, audience, required_scope, jwks, clock, extra_claims_hook=None) -> AccessToken` | 문서 3절 T1–T10 → 훅 → S1. 실패는 `TokenRejected`(401 `invalid_token`), 스코프 부족은 `InsufficientScope`(403) |
-| `AccessToken` | `sub`, `client_id`, `scopes`(frozenset), `jti`, `iat`, `exp`, `acct`(문자열이면 그 값, 아니면 None), `via_social`(`amr`에 `"fed"` — 대표의 소셜 로그인 세션 토큰, 0.3.0) |
+| `AccessToken` | `sub`, `client_id`, `scopes`(frozenset), `jti`, `iat`, `exp`, `acct`(문자열이면 그 값, 아니면 None), `via_social`(`amr`에 `"fed"` — 대표의 소셜 로그인 세션 토큰, 0.3.0; `amr`에 `"pop"`은 패스키 세션(auth #210)이라 강한 세션이다 — `via_social`이 아니고 `owner_only`가 거부하지 않는다) |
 | `TokenRejected`, `InsufficientScope(required_scope)` | 예외. 메시지는 서버 로그용 — 응답에 싣지 않는다 |
 | `JwksCache(fetch_jwks, clock, *, ttl_seconds=600, min_refetch_seconds=60)` | 4절 J1–J5. 스레드 안전. 프로세스마다 하나 |
 | `http_jwks_fetcher(url, *, timeout=5.0, max_bytes=65536)` | 표준 라이브러리 `urllib`로 JWKS를 받는 `fetch_jwks` |

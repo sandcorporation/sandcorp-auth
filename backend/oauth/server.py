@@ -126,10 +126,12 @@ class SandcorpAuthorizationServer(AuthorizationServer):  # type: ignore[misc]  #
         auth_time: datetime | None = None,
         nonce: str | None = None,
         via_social: bool = False,
+        via_passkey: bool = False,
     ) -> TokenResponse:
         """authlib's signature plus `resource`, the access token's audience (RFC 8707), and
         the ID token's `auth_time` and `nonce` (used only with the `openid` scope), and
-        `via_social` (the owner's social login session, #100)."""
+        `via_social` (the owner's social login session, #100) and `via_passkey` (a passkey session,
+        #212)."""
         return self.token_generator.generate(
             grant_type,
             client,
@@ -141,6 +143,7 @@ class SandcorpAuthorizationServer(AuthorizationServer):  # type: ignore[misc]  #
             auth_time=auth_time,
             nonce=nonce,
             via_social=via_social,
+            via_passkey=via_passkey,
         )
 
     def save_token(self, token: TokenResponse, request: OAuth2Request) -> RefreshToken | None:
@@ -155,6 +158,7 @@ class SandcorpAuthorizationServer(AuthorizationServer):  # type: ignore[misc]  #
             refresh_scope = presented.scope
             auth_time = presented.auth_time
             via_social = presented.via_social
+            via_passkey = presented.via_passkey
         else:
             code: AuthorizationCode = request.authorization_code
             family = live_family(code.consent)
@@ -162,11 +166,18 @@ class SandcorpAuthorizationServer(AuthorizationServer):  # type: ignore[misc]  #
             refresh_scope = token["scope"]
             auth_time = code.auth_time
             via_social = code.via_social
+            via_passkey = code.via_passkey
         jti = access_token_jti(token["access_token"])
         stored = None
         if "refresh_token" in token:
             stored = store_refresh_token(
-                family, token["refresh_token"], refresh_scope, jti, auth_time, via_social
+                family,
+                token["refresh_token"],
+                refresh_scope,
+                jti,
+                auth_time,
+                via_social,
+                via_passkey,
             )
         client: Client = request.client
         audit.record(
