@@ -4,7 +4,7 @@
 <h1>{% if step_up %}본인 확인{% elif social %}로그인{% else %}관리자 로그인{% endif %}</h1>
 {% if step_up %}
 {% include "accounts/_account_line.html" %}
-<p class="auth-lead" data-slot="step-up">{% if app_name %}{{ app_name }} 앱은 비밀번호와 OTP를 한 번 더 확인합니다.{% elif step_up_why %}패스키를 바꾸려면 한 번 더 확인합니다.{% else %}한 번 더 확인합니다.{% endif %}</p>
+<p class="auth-lead" data-slot="step-up">{% if app_asks_again %}{{ app_name }} 앱은 비밀번호와 OTP를 한 번 더 확인합니다.{% elif step_up_why %}패스키를 바꾸려면 한 번 더 확인합니다.{% else %}한 번 더 확인합니다.{% endif %}</p>
 {% elif app_name %}<p class="auth-lead" data-slot="login-app"><strong>{{ app_name }}</strong>에 로그인합니다.</p>
 {% endif %}
 {% for notice in notices %}{% if notice == logged_out_notice %}{% include "accounts/_alert.html" with kind="info" title="안내" body=notice slot="login-notice" focus=True %}{% elif notice == enrollment_notice %}{% include "accounts/_alert.html" with kind="info" title="OTP를 먼저 등록하세요" body=notice slot="login-notice" %}{% else %}{% include "accounts/_alert.html" with kind="info" title="안내" body=notice slot="login-notice" %}{% endif %}{% endfor %}

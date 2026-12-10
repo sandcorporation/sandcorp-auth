@@ -43,7 +43,7 @@ from services.login import (
 )
 from services.members import account_label, is_member
 from services.social import authorize_client, members_may_sign_in
-from services.step_up import is_weak_owner_session, mark_strong
+from services.step_up import is_weak_owner_session, mark_strong, passkey_opens_app
 from services.totp import enrollment_device, is_enrolled, provisioning_uri, qr_svg, secret_of
 
 BACKEND = "django.contrib.auth.backends.ModelBackend"
@@ -116,9 +116,9 @@ def login_view(request: HttpRequest) -> HttpResponse:
         "username": username,
         "next": next_url or "",
         "step_up": step_up,
-        # A step-up for an app's `/authorize` asks for password + TOTP: a passkey would only
-        # come back here (#210).
-        "passkey_in_step_up": app is None,
+        # A step-up for an app's `/authorize` offers the passkey only where the app's switch is
+        # on; off, a passkey would only come back here (#210).
+        "passkey_in_step_up": app is None or passkey_opens_app(app),
         "notices": notices,
         # The reason line of a step-up: only the one known purpose is worded (#217).
         "step_up_why": why if step_up and why == STEP_UP_WHY else "",
@@ -127,6 +127,7 @@ def login_view(request: HttpRequest) -> HttpResponse:
         "social": social,
         "signs_up": signs_up,
         "app_name": app.name if app is not None else "",
+        "app_asks_again": app is not None and not passkey_opens_app(app),
         "account": _account_line(request.user)
         if step_up and isinstance(request.user, User)
         else None,

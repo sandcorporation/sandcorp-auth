@@ -441,3 +441,29 @@ def test_the_step_up_for_a_switched_off_app_gives_the_apps_reason(
     ).content.decode()
     assert f"{members_app.name} 앱은 비밀번호와 OTP를 한 번 더 확인합니다." in page
     assert "패스키를 바꾸려면" not in page
+
+
+# --- review fixes (#218) -------------------------------------------------------------------------
+
+
+def test_the_step_up_for_an_app_with_the_switch_on_offers_the_passkey_and_the_plain_line(
+    social_owner: Client,  # noqa: F811
+    members_app: OAuthClient,  # noqa: F811
+) -> None:
+    from tests.test_owner_social import member_level_url
+
+    use_https(social_owner)
+    page = social_owner.get(
+        "/login", {"next": member_level_url(members_app, scope="admin")}
+    ).content.decode()
+    assert "<span>패스키로 확인</span>" in page
+    assert "앱은 비밀번호와 OTP를 한 번 더 확인합니다." not in page
+    assert "한 번 더 확인합니다." in page
+
+
+def test_the_login_screen_says_a_passkey_is_unavailable_once(client: Client) -> None:
+    page = client.get("/login").content.decode()
+    assert page.count("이 브라우저에서는 패스키를 쓸 수 없습니다.") == 1
+    folded = re.search(r"<details.*?</details>", page, re.S)
+    assert folded and "data-passkey-unsupported" not in folded.group(0)
+    assert page.count("data-passkey-unsupported") == 1
