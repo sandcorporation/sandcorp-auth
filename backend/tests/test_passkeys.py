@@ -437,3 +437,41 @@ def test_the_passkey_table_migrates_back_and_forth() -> None:
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes())
     assert table in connection.introspection.table_names()
+
+
+# --- review fixes (#218) -------------------------------------------------------------------------
+
+
+def test_a_name_keeps_the_spaces_inside_and_loses_only_the_outer_ones(
+    logged_in_client: Client, fake_authenticator: FakeAuthenticator
+) -> None:
+    assert add_passkey(logged_in_client, fake_authenticator, "  내   노트북 \t").status_code == 200
+    assert Passkey.objects.get().name == "내   노트북"
+
+
+def test_the_step_up_confirmation_takes_only_the_session_users_own_passkey(
+    social_owner: Client,  # noqa: F811
+    member: User,
+    fake_authenticator: FakeAuthenticator,
+) -> None:
+    other = use_https(Client())
+    other.force_login(member)
+    assert add_passkey(other, fake_authenticator).status_code == 200
+    owner_id = social_owner.session["_auth_user_id"]
+
+    response = sign_in(social_owner, fake_authenticator, "/account")
+
+    assert response.status_code == 400
+    assert response.json() == {"error": "패스키를 확인하지 못했습니다. 다시 시도하세요."}
+    assert social_owner.session["_auth_user_id"] == owner_id
+    assert PASSKEY_AUTH_KEY not in social_owner.session
+    assert AuditEvent.objects.filter(kind=audit.LOGIN_PASSKEY_FAILED).count() == 1
+    assert not AuditEvent.objects.filter(kind=audit.LOGIN_PASSKEY_SUCCEEDED).exists()
+
+
+def test_an_ended_session_gets_the_login_redirect_not_json_at_every_adding_step(
+    client: Client,
+) -> None:
+    for url in (REGISTER + "/options", REGISTER):
+        response = post_json(client, url, {})
+        assert response.status_code == 302 and response["Location"].startswith("/login")

@@ -62,7 +62,7 @@ def test_a_member_renames_a_passkey_and_it_is_audited_with_the_pk_only(
 ) -> None:
     passkey = make_passkey(member)
 
-    response = member_client.post(rename_url(passkey), {"name": "  새   이름 "})
+    response = member_client.post(rename_url(passkey), {"name": "  새 이름 "})
 
     assert response.status_code == 302 and response["Location"] == "/account"
     passkey.refresh_from_db()

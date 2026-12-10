@@ -83,7 +83,14 @@ def login_verify(request: HttpRequest) -> JsonResponse:
     if not isinstance(credential, dict):
         credential = {}
     try:
-        verified = passkeys.finish_login(pending, credential, ip=ip)
+        # A request that already has a signed-in account is a step-up: it confirms that
+        # account, it never switches the session to another one.
+        verified = passkeys.finish_login(
+            pending,
+            credential,
+            ip=ip,
+            only_user_id=request.user.pk if request.user.is_authenticated else None,
+        )
     except passkeys.LoginLocked as locked:
         return _error(locked_message(locked.wait), 429)
     except passkeys.PasskeyFailed:

@@ -116,7 +116,7 @@ class Verified:
 
 
 def clean_name(name: str) -> str:
-    cleaned = " ".join(name.split())
+    cleaned = name.strip()
     if not cleaned or len(cleaned) > NAME_MAX:
         raise InvalidName(cleaned)
     return cleaned
@@ -315,7 +315,9 @@ def _read_pending_login(value: object) -> bytes:
     return base64url_to_bytes(value["challenge"])
 
 
-def _verify_login(pending_value: object, credential: Mapping[str, Any]) -> Verified:
+def _verify_login(
+    pending_value: object, credential: Mapping[str, Any], *, only_user_id: int | None = None
+) -> Verified:
     challenge = _read_pending_login(pending_value)
     try:
         raw_id = base64url_to_bytes(str(credential.get("rawId", "")))
@@ -346,6 +348,8 @@ def _verify_login(pending_value: object, credential: Mapping[str, Any]) -> Verif
         raise PasskeyFailed("invalid_response", passkey.pk) from error
     if not passkey.user.is_active:
         raise PasskeyFailed("account_inactive", passkey.pk)
+    if only_user_id is not None and passkey.user_id != only_user_id:
+        raise PasskeyFailed("other_account", passkey.pk)
     Passkey.objects.filter(pk=passkey.pk).update(
         sign_count=verified.new_sign_count,
         backed_up=verified.credential_backed_up,
@@ -354,17 +358,24 @@ def _verify_login(pending_value: object, credential: Mapping[str, Any]) -> Verif
     return Verified(passkey=passkey, user=passkey.user)
 
 
-def finish_login(pending_value: object, credential: Mapping[str, Any], *, ip: str) -> Verified:
+def finish_login(
+    pending_value: object,
+    credential: Mapping[str, Any],
+    *,
+    ip: str,
+    only_user_id: int | None = None,
+) -> Verified:
     """The account whose passkey answered the pending challenge. Raises LoginLocked (the
     address is blocked, nothing was judged) and PasskeyFailed. Both are audited; a failure also
-    counts in the IP rule `login`. A passkey never makes an account."""
+    counts in the IP rule `login`. A passkey never makes an account. `only_user_id` is the
+    signed-in account of a step-up: another account's passkey fails like any bad answer."""
     ip_key = f"ip:{ip}"
     wait = throttle.check(IP_RULE, ip_key).retry_after
     if wait:
         audit.record(audit.LOGIN_LOCKED, ip=ip, detail={"refused": True, "method": "passkey"})
         raise LoginLocked(wait)
     try:
-        verified = _verify_login(pending_value, credential)
+        verified = _verify_login(pending_value, credential, only_user_id=only_user_id)
     except PasskeyFailed as error:
         detail: dict[str, audit.JSON] = {"reason": error.reason}
         if error.passkey_id is not None:
