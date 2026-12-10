@@ -54,11 +54,12 @@ dev-backend: db  ## http://localhost:8000
 dev-worker: db
 	cd backend && DB_PORT=15444 DJANGO_DEBUG=1 uv run python manage.py kit_worker
 
-# sandcorp-design dist CSS를 받아 backend/static/design/sandcorp.css로 복사한다(커밋 대상). 예: make sync-design VERSION=v0.3.2
+# sandcorp-design dist CSS와 마크(assets/mark*.svg)를 받아 backend/static/design/로 복사한다(커밋 대상). 예: make sync-design VERSION=v0.3.2
 sync-design:
 	@test -n "$(VERSION)" || { echo "VERSION=vX.Y.Z 필요"; exit 1; }
 	mkdir -p backend/static/design
 	curl -fsSL https://raw.githubusercontent.com/sandcorporation/sandcorp-design/$(VERSION)/dist/sandcorp.css -o backend/static/design/sandcorp.css
+	for f in mark.svg mark-dark.svg; do curl -fsSL https://raw.githubusercontent.com/sandcorporation/sandcorp-design/$(VERSION)/assets/$$f -o backend/static/design/$$f; done
 	echo "$(VERSION)" > backend/static/design/VERSION
 
 # 운영 compose를 로컬에서 띄워 본다(.env 필요: cp .env.example .env 후 값 채우기, ALLOWED_HOSTS에 localhost 포함).
