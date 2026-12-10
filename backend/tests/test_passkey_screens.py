@@ -360,6 +360,20 @@ def test_the_script_looks_for_the_hooks_the_page_has_and_moves_the_focus() -> No
     assert 'removeAttribute("open")' not in script and ".open = false" not in script
 
 
+def test_opening_the_rename_field_selects_the_whole_old_name() -> None:
+    script = (STATIC / "passkey.js").read_text(encoding="utf-8")
+    opened = re.search(
+        r'renameButton\.addEventListener\("click", function \(\) \{(.*?)\n    \}\);', script, re.S
+    )
+    assert opened
+    body = opened.group(1)
+    # Focus first, then select it all, so typing replaces the old name instead of being put in front.
+    assert "open(renameForm, renameButton, input);" in body
+    assert body.index("open(renameForm, renameButton, input);") < body.index("input.select();")
+    # The delete box does not get a selection (the focus rules of #217 stay as they are).
+    assert script.count(".select(") == 1
+
+
 # --- the login screens ------------------------------------------------------------------------
 
 
