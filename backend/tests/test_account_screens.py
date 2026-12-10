@@ -21,16 +21,27 @@ STATIC = Path(settings.BASE_DIR) / "static"
 
 def css_rule(selector: str) -> str:
     """The declarations of the auth.css rule whose selector list holds `selector`."""
-    css = (STATIC / "auth.css").read_text()
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "auth.css").read_text(), flags=re.S)
     for rule in re.finditer(r"([^{}]+)\{([^}]*)\}", css):
         if selector in [s.strip() for s in rule.group(1).split(",")]:
             return rule.group(2)
     raise AssertionError(f"no rule for {selector}")
 
 
-@pytest.mark.parametrize("selector", [".auth-main .sc-btn--sm", ".auth-link-button", ".auth-check"])
-def test_small_buttons_link_buttons_and_check_rows_are_44px_tall(selector: str) -> None:
+@pytest.mark.parametrize("selector", [".auth-link-button", ".auth-check"])
+def test_link_buttons_and_check_rows_are_44px_tall(selector: str) -> None:
     assert re.search(r"min-height:\s*(2\.75rem|44px)", css_rule(selector)), selector
+
+
+def test_the_screens_use_no_small_buttons() -> None:
+    """The design system's small button is 36px (v0.8.0) and the app CSS does not restyle `sc-`
+    parts, so the 44px touch area (#143) is kept by using the normal size."""
+    templates = Path(__file__).resolve().parents[1]
+    for html in [
+        *templates.glob("accounts/templates/**/*.html"),
+        *templates.glob("oauth/templates/**/*.html"),
+    ]:
+        assert "sc-btn--sm" not in html.read_text(), html.name
 
 
 def test_the_qr_graphic_inside_the_named_image_is_hidden(client: Client, owner: User) -> None:

@@ -3,6 +3,7 @@ in 「내 계정」 and later signs in with it — the same road as a social log
 accounts refused, terms pending → `/terms`, the `next` rule), no account is ever made by it, and
 the member's tokens carry `amr: ["pop"]`. The browser is `fake_authenticator`."""
 
+import re
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -269,4 +270,6 @@ def test_the_login_screen_of_a_members_app_has_a_hidden_passkey_button(
     next_url = "/authorize?" + authorize_query(members_app)
     page = client.get("/login?" + urlencode({"next": next_url})).content.decode()
     assert page.count("data-passkey-login") >= 1
-    assert "data-passkey-action data-passkey-ui hidden>패스키로 로그인" in page
+    assert re.search(
+        r"data-passkey-action data-passkey-ui hidden>.*<span>패스키로 로그인</span>", page, re.S
+    )

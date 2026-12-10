@@ -1,7 +1,7 @@
 {% extends "accounts/base.html" %}
 {% load static %}
 {% block title %}내 계정{% endblock %}
-{% block masthead_meta %}내 계정{% endblock %}
+{% block masthead_meta %}<p class="sc-masthead-meta">내 계정</p>{% endblock %}
 {% block content %}
 <h1>내 계정</h1>
 <p class="auth-lead">{% if display_name %}{{ display_name }} 님의 Sandcorp 계정입니다.{% else %}Sandcorp 계정 설정입니다.{% endif %}</p>
@@ -16,7 +16,7 @@
     {% for i in identities %}
     <li>
       <span><span class="sc-list-title">{{ i.label }}</span>{% if i.email %} <span class="auth-meta-text">{{ i.email }}</span>{% else %} <span class="auth-meta-text">연결 {{ i.since|date:"Y-m-d" }}</span>{% endif %}</span>
-      {% if can_unlink %}<form method="post" action="/account/identities/{{ i.pk }}/unlink">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="{{ i.label }} 로그인 해제">해제</button></form>{% endif %}
+      {% if can_unlink %}<form method="post" action="/account/identities/{{ i.pk }}/unlink">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--secondary" aria-label="{{ i.label }} 로그인 해제">해제</button></form>{% endif %}
     </li>
     {% endfor %}
   </ul>
@@ -26,7 +26,7 @@
   {% if link_choices %}
   <div class="auth-inline auth-subtle">
     {% for p in link_choices %}
-    <form method="post" action="/account/identities/link/{{ p.name }}">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--sm sc-btn--secondary">{{ p.label }} 로그인 연결</button></form>
+    <form method="post" action="/account/identities/link/{{ p.name }}">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--secondary">{{ p.label }} 로그인 연결</button></form>
     {% endfor %}
   </div>
   {% endif %}
@@ -42,17 +42,17 @@
         <span class="auth-meta-text auth-scope-desc">{{ k.created_at|date:"Y-m-d" }} 등록{% if k.last_used_at %} · 마지막 사용 {{ k.last_used_at|date:"Y-m-d" }}{% endif %}</span></span>
       <span class="auth-inline">
         <details>
-          <summary class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 이름 바꾸기">이름 바꾸기</summary>
+          <summary class="sc-btn sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 이름 바꾸기">이름 바꾸기</summary>
           <form method="post" action="/account/passkeys/{{ k.pk }}/rename">{% csrf_token %}
             <input class="sc-input" type="text" name="name" value="{{ k.name }}" maxlength="50" autocomplete="off" required aria-label="패스키 「{{ k.name }}」 새 이름">
-            <button type="submit" class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 새 이름 저장">저장</button>
+            <button type="submit" class="sc-btn sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 새 이름 저장">저장</button>
           </form>
         </details>
         <details>
-          <summary class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 지우기">지우기</summary>
+          <summary class="sc-btn sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 지우기">지우기</summary>
           <form method="post" action="/account/passkeys/{{ k.pk }}/remove">{% csrf_token %}
             <p class="auth-meta-text">지우면 이 패스키를 가진 기기로는 로그인할 수 없습니다. 되돌릴 수 없습니다.</p>
-            <button type="submit" class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 지우기 확인">지우기 확인</button>
+            <button type="submit" class="sc-btn sc-btn--secondary" aria-label="패스키 「{{ k.name }}」 지우기 확인">지우기 확인</button>
           </form>
         </details>
       </span>
@@ -96,7 +96,7 @@
     <li>
       <span><span class="sc-list-title">{{ a.name }}</span>
         <span class="auth-meta-text auth-scope-desc">{% if a.shares %}{{ a.shares|join:"·" }} 제공 · {% endif %}{{ a.since|date:"Y-m-d" }} 연결</span></span>
-      <form method="post" action="/account/apps/{{ a.client_id }}/disconnect">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--sm sc-btn--secondary" aria-label="{{ a.name }} 연결 끊기">연결 끊기</button></form>
+      <form method="post" action="/account/apps/{{ a.client_id }}/disconnect">{% csrf_token %}<button type="submit" class="sc-btn sc-btn--secondary" aria-label="{{ a.name }} 연결 끊기">연결 끊기</button></form>
     </li>
     {% endfor %}
   </ul>

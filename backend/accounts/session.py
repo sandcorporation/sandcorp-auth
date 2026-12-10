@@ -26,6 +26,8 @@ LOGGED_OUT_NOTICE = "로그아웃했습니다."
 LOGIN_MESSAGE_TAG = "login"
 PENDING_USER_KEY = "accounts.pending_user_id"
 NEXT_KEY = "accounts.next"
+# The app a password step was for (its name, for the OTP screen of a step-up), #216.
+PENDING_APP_KEY = "accounts.pending_app"
 
 
 def add_login_notice(request: HttpRequest, text: str) -> None:

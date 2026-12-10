@@ -6,7 +6,7 @@
 <div class="auth-qr" role="img" aria-label="TOTP 등록 QR 코드">{{ qr_svg }}</div>
 <p class="sc-field-label auth-subtle">QR을 찍을 수 없으면 이 키를 직접 넣으세요 ({{ username }})</p>
 <code class="auth-secret">{{ secret }}</code>
-{% if error %}<div class="sc-alert sc-alert--error auth-alert auth-subtle" role="alert"><span class="sc-alert-title">코드가 맞지 않습니다</span>{{ error }}</div>{% endif %}
+{% if error %}{% include "accounts/_alert.html" with kind="error" title="코드가 맞지 않습니다" body=error %}{% endif %}
 <form method="post" class="auth-form">
   {% csrf_token %}
   <div class="sc-field{% if error %} sc-field--error{% endif %}">

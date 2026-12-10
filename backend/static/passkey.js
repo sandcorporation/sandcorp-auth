@@ -79,7 +79,8 @@
     var box = root.querySelector("[data-passkey-error]");
     if (!box) return;
     box.textContent = message;
-    box.hidden = !message;
+    var wrap = root.querySelector("[data-passkey-alert]") || box;
+    wrap.hidden = !message;
   }
 
   function setup(root, run) {

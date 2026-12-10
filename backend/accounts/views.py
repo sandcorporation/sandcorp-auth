@@ -18,6 +18,7 @@ from accounts.session import (
     LOGGED_OUT_NOTICE,
     NEXT_KEY,
     OWNER_ENROLLMENT_NOTICE,
+    PENDING_APP_KEY,
     PENDING_USER_KEY,
     add_login_notice,
     allows_get,
@@ -47,6 +48,12 @@ from services.totp import enrollment_device, is_enrolled, provisioning_uri, qr_s
 BACKEND = "django.contrib.auth.backends.ModelBackend"
 
 
+def _account_line(user: User) -> dict[str, str]:
+    """Who the step-up and OTP screens are asking about: the owner's name (「대표」 when none is
+    set) and email. Shown only to the signed-in owner and after the password step."""
+    return {"name": user.first_name or "대표", "email": user.email, "username": user.get_username()}
+
+
 def _finish(request: HttpRequest, user: User, *, enrolled_now: bool = False) -> HttpResponse:
     login_succeeded(user, client_ip(request), enrolled_now=enrolled_now)
     target = request.session.get(NEXT_KEY)
@@ -54,6 +61,7 @@ def _finish(request: HttpRequest, user: User, *, enrolled_now: bool = False) -> 
     mark_strong(request)  # password + TOTP: the admin and owner-only grants open (#100)
     request.session.pop(PENDING_USER_KEY, None)
     request.session.pop(NEXT_KEY, None)
+    request.session.pop(PENDING_APP_KEY, None)
     # A `next` that GET cannot open (`/account/email`, `/logout`) would end on a 405 page:
     # the default page instead, as a social login does (#141, `account_login_next`).
     if not isinstance(target, str) or not allows_get(urlsplit(target).path):
@@ -74,7 +82,8 @@ def login_view(request: HttpRequest) -> HttpResponse:
     error = None
     username = ""
     if request.method == "POST":
-        username = request.POST.get("username", "")
+        # A step-up asks about the signed-in owner, whatever name the form carries (#216).
+        username = request.user.get_username() if step_up else request.POST.get("username", "")
         ip = client_ip(request)
         wait = login_blocked(username, ip)
         user = None if wait else check_password_step(username, request.POST.get("password", ""))
@@ -83,6 +92,8 @@ def login_view(request: HttpRequest) -> HttpResponse:
             request.session[PENDING_USER_KEY] = user.pk
             if next_url:
                 request.session[NEXT_KEY] = next_url
+            if step_up and app is not None:
+                request.session[PENDING_APP_KEY] = app.name
             if is_enrolled(user):
                 return redirect("accounts:login_totp")
             return redirect("accounts:totp_setup")
@@ -107,6 +118,9 @@ def login_view(request: HttpRequest) -> HttpResponse:
         "social": social,
         "signs_up": signs_up,
         "app_name": app.name if app is not None else "",
+        "account": _account_line(request.user)
+        if step_up and isinstance(request.user, User)
+        else None,
         # Folded only where an app's member login is the screen (#141).
         "owner_open": owner_open,
         "logged_out_notice": LOGGED_OUT_NOTICE,
@@ -138,7 +152,13 @@ def login_totp_view(request: HttpRequest) -> HttpResponse:
             error = "이미 쓴 코드입니다. 앱에 다음 코드가 뜨면 넣어 주세요."
         else:
             error = "인증 코드가 맞지 않습니다. 앱에 새로 뜬 코드를 넣어 주세요."
-    context = {"error": error, "error_title": error_title}
+    app_name = request.session.get(PENDING_APP_KEY)
+    context = {
+        "error": error,
+        "error_title": error_title,
+        "account": _account_line(user),
+        "app_name": app_name if isinstance(app_name, str) else "",
+    }
     return render(request, "accounts/login_totp.html", context)
 
 

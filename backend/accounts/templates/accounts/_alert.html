@@ -1,0 +1,1 @@
+<div class="sc-alert{% if kind == 'error' %} sc-alert--error{% endif %} auth-alert" role="{% if kind == 'error' %}alert{% else %}status{% endif %}"{% if slot %} data-slot="{{ slot }}"{% endif %}{% if focus %} tabindex="-1" autofocus{% endif %}>{% if title %}<span class="sc-alert-title">{{ title }}</span>{% endif %}{{ body }}</div>
