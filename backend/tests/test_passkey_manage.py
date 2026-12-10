@@ -86,11 +86,14 @@ def test_the_owner_renames_a_passkey(logged_in_client: Client, owner: User) -> N
 def test_a_bad_new_name_changes_nothing(member_client: Client, member: User, name: str) -> None:
     passkey = make_passkey(member)
 
-    response = member_client.post(rename_url(passkey), {"name": name}, follow=True)
+    response = member_client.post(rename_url(passkey), {"name": name})
 
     passkey.refresh_from_db()
     assert passkey.name == NAME
-    assert "패스키 이름은 1자 이상 50자 이하로 입력하세요." in response.content.decode()
+    assert response.status_code == 400
+    assert (
+        "이름을 입력하세요." if not name.strip() else "1자 이상 50자 이하"
+    ) in response.content.decode()
     assert not AuditEvent.objects.filter(kind=audit.PASSKEY_RENAMED).exists()
 
 
@@ -217,13 +220,13 @@ def test_the_account_page_turns_the_add_button_off_at_ten(
     fill(member, MAX_PASSKEYS - 1)
     page = member_client.get("/account").content.decode()
     assert LIMIT_MESSAGE not in page
-    assert "data-passkey-action data-passkey-ui hidden>패스키 추가" in page
+    assert '<button type="submit" class="sc-btn sc-btn--secondary" data-passkey-action>' in page
 
     make_passkey(member, "열 번째")
     page = member_client.get("/account").content.decode()
 
     assert LIMIT_MESSAGE in page
-    assert "data-passkey-action data-passkey-ui hidden disabled>패스키 추가" in page
+    assert "data-passkey-action disabled>" in page
 
 
 def test_starting_an_add_at_ten_is_refused(member_client: Client, member: User) -> None:
@@ -302,7 +305,7 @@ def test_removing_is_confirmed_inside_the_page_with_a_warning(
 
     page = member_client.get("/account").content.decode()
 
-    assert "지우면 이 패스키를 가진 기기로는 로그인할 수 없습니다." in page
+    assert "지우면 이 기기로 로그인할 수 없습니다." in page
     assert "되돌릴 수 없습니다." in page
     assert "confirm(" not in page and "onsubmit" not in page and "onclick" not in page
 

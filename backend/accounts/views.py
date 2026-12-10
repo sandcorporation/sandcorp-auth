@@ -20,6 +20,7 @@ from accounts.session import (
     OWNER_ENROLLMENT_NOTICE,
     PENDING_APP_KEY,
     PENDING_USER_KEY,
+    STEP_UP_WHY,
     add_login_notice,
     allows_get,
     pending_user,
@@ -101,8 +102,12 @@ def login_view(request: HttpRequest) -> HttpResponse:
             wait = login_failed(audit.LOGIN_PASSWORD_FAILED, username, ip, "password")
         error = locked_message(wait) if wait else "아이디 또는 비밀번호가 맞지 않습니다."
     notices = take_login_notices(request)
+    why = str(request.POST.get("why") or request.GET.get("why") or "")
     signs_up = members_may_sign_in(app)
-    social = [] if step_up else social_buttons(next_url, app)
+    # The owner sent back to enroll OTP (no app asking): the plain administrator login, with
+    # no passkey or social button — either would come straight back here (#217).
+    owner_only = OWNER_ENROLLMENT_NOTICE in notices and app is None
+    social = [] if step_up or owner_only else social_buttons(next_url, app)
     owner_open = bool(error or username) or not signs_up or OWNER_ENROLLMENT_NOTICE in notices
     # One autofocus: the logout notice when there is one, else the open owner form (#152).
     focus_notice = LOGGED_OUT_NOTICE in notices
@@ -115,6 +120,10 @@ def login_view(request: HttpRequest) -> HttpResponse:
         # come back here (#210).
         "passkey_in_step_up": app is None,
         "notices": notices,
+        # The reason line of a step-up: only the one known purpose is worded (#217).
+        "step_up_why": why if step_up and why == STEP_UP_WHY else "",
+        "enrollment_notice": OWNER_ENROLLMENT_NOTICE,
+        "enrollment_pending": owner_only,
         "social": social,
         "signs_up": signs_up,
         "app_name": app.name if app is not None else "",

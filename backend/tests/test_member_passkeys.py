@@ -73,7 +73,7 @@ def test_a_member_adds_a_passkey_in_my_account_and_it_is_listed(
     assert event.detail == {"passkey_id": passkey.pk} and event.actor == member.username
     page = member_client.get("/account").content.decode()
     assert NAME in page and "등록된 패스키가 없습니다." not in page
-    assert "data-passkey-action data-passkey-ui hidden>패스키 추가" in page
+    assert re.search(r"<form[^>]*data-passkey-form data-passkey-ui hidden>", page)
 
 
 def test_the_device_chooser_shows_the_email_never_the_username(

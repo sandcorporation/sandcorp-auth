@@ -1,4 +1,5 @@
-// 패스키 등록·로그인. 단추와 입력은 처음에 hidden이고 PublicKeyCredential이 있을 때만 여기서 드러낸다.
+// 패스키 등록·로그인, 「내 계정」 패스키 줄의 이름 바꾸기·지우기 확인과 초점 이동. 패스키 단추와 추가 양식은
+// 처음에 hidden이고 PublicKeyCredential이 있을 때만 여기서 드러낸다.
 (function () {
   var supported = typeof window.PublicKeyCredential === "function" && !!navigator.credentials;
 
@@ -83,6 +84,22 @@
     wrap.hidden = !message;
   }
 
+  // 이름 칸의 오류(「이름을 입력하세요.」)를 칸 아래에 보이고/지운다.
+  function nameError(field, message) {
+    var input = field.querySelector("[data-name-input]");
+    var box = field.querySelector("[data-name-error]");
+    box.textContent = message;
+    box.hidden = !message;
+    field.classList.toggle("sc-field--error", !!message);
+    if (message) {
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", box.id);
+    } else {
+      input.removeAttribute("aria-invalid");
+      input.removeAttribute("aria-describedby");
+    }
+  }
+
   function setup(root, run) {
     var ui = root.querySelectorAll("[data-passkey-ui]");
     var unsupported = root.querySelector("[data-passkey-unsupported]");
@@ -92,18 +109,33 @@
     }
     Array.prototype.forEach.call(ui, function (el) { el.hidden = false; });
     var button = root.querySelector("[data-passkey-action]");
-    button.addEventListener("click", function () {
+    var form = root.querySelector("[data-passkey-form]");
+    var field = form && form.querySelector("[data-name-field]");
+    function go() {
+      if (button.disabled) return;
       button.disabled = true;
       show(root, "");
+      if (field) nameError(field, "");
       run(root).catch(function (error) {
-        show(root, error && error.fromServer ? error.message : root.dataset.failed);
+        if (error && error.field === "name" && field) {
+          nameError(field, error.message);
+          field.querySelector("[data-name-input]").focus();
+        } else {
+          show(root, error && error.fromServer ? error.message : root.dataset.failed);
+        }
       }).then(function () { button.disabled = false; });
-    });
+    }
+    if (form) {
+      form.addEventListener("submit", function (event) { event.preventDefault(); go(); });
+    } else {
+      button.addEventListener("click", go);
+    }
   }
 
   function fail(root, data) {
     var error = new Error((data && data.error) || root.dataset.failed);
     error.fromServer = true;
+    error.field = data && data.field;
     return error;
   }
 
@@ -125,7 +157,12 @@
 
   function register(root) {
     var csrf = root.dataset.csrf;
-    var name = root.querySelector("[name=name]").value;
+    var name = root.querySelector("[data-passkey-form] [data-name-input]").value;
+    if (!name.trim()) {
+      var empty = new Error(root.dataset.nameEmpty);
+      empty.field = "name";
+      return Promise.reject(empty);
+    }
     return post(root.dataset.optionsUrl, csrf, { name: name }).then(function (started) {
       if (started.data && started.data.redirect) {
         window.location.assign(started.data.redirect);
@@ -139,6 +176,68 @@
         window.location.assign(done.data.redirect);
       });
     });
+  }
+
+  // 「내 계정」 패스키 줄: 이름 바꾸기 → 입력칸, 지우기 → 「취소」, 취소 → 연 단추, 저장 → 새로 열린 쪽에서
+  // 그 줄 「이름 바꾸기」(서버가 data-focus-passkey 로 알린다). 이 줄들은 패스키를 못 쓰는 브라우저에서도 그대로다.
+  function setupRow(row) {
+    var actions = row.querySelector("[data-passkey-actions]");
+    var renameButton = row.querySelector("[data-passkey-rename]");
+    var deleteButton = row.querySelector("[data-passkey-delete]");
+    var renameForm = row.querySelector("[data-passkey-rename-form]");
+    var confirmBox = row.querySelector("[data-passkey-confirm]");
+    var field = renameForm.querySelector("[data-name-field]");
+    var input = renameForm.querySelector("[data-name-input]");
+
+    function open(panel, opener, target) {
+      actions.hidden = true;
+      panel.hidden = false;
+      panel.openedBy = opener;
+      target.focus();
+    }
+    function close(panel) {
+      panel.hidden = true;
+      actions.hidden = false;
+      (panel.openedBy || renameButton).focus();
+    }
+
+    renameButton.addEventListener("click", function () {
+      nameError(field, "");
+      open(renameForm, renameButton, input);
+    });
+    deleteButton.addEventListener("click", function () {
+      open(confirmBox, deleteButton, confirmBox.querySelector("[data-passkey-cancel]"));
+    });
+    renameForm.openedBy = renameButton;
+    confirmBox.openedBy = deleteButton;
+    renameForm.querySelector("[data-passkey-cancel]").addEventListener("click", function () {
+      input.value = input.defaultValue;
+      nameError(field, "");
+      close(renameForm);
+    });
+    confirmBox.querySelector("[data-passkey-cancel]").addEventListener("click", function () {
+      close(confirmBox);
+    });
+    renameForm.addEventListener("submit", function (event) {
+      if (input.value.trim()) return;
+      event.preventDefault();
+      nameError(field, emptyText());
+      input.focus();
+    });
+  }
+
+  function emptyText() {
+    var holder = document.querySelector("[data-passkey-register]");
+    return holder ? holder.dataset.nameEmpty : "";
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll("[data-passkey]"), setupRow);
+  var renamed = document.querySelector("[data-focus-passkey]");
+  if (renamed) {
+    var target = document.querySelector(
+      '[data-passkey="' + renamed.getAttribute("data-focus-passkey") + '"] [data-passkey-rename]'
+    );
+    if (target) target.focus();
   }
 
   Array.prototype.forEach.call(document.querySelectorAll("[data-passkey-login]"), function (root) {

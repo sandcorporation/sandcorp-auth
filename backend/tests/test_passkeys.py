@@ -114,7 +114,7 @@ def test_the_owner_adds_a_passkey_and_it_is_listed_with_its_name_and_date(
     assert event.detail == {"passkey_id": passkey.pk} and event.actor == OWNER_USERNAME
 
     page = logged_in_client.get("/account").content.decode()
-    assert NAME in page and "2026-01-01 등록" in page
+    assert NAME in page and "등록 2026-01-01" in " ".join(re.sub(r"<[^>]+>", " ", page).split())
     assert "등록된 패스키가 없습니다." not in page
 
 
@@ -409,10 +409,10 @@ def test_the_login_screens_passkey_buttons_start_hidden_and_only_the_script_show
 
 def test_the_account_page_passkey_controls_start_hidden(logged_in_client: Client) -> None:
     page = logged_in_client.get("/account").content.decode()
-    buttons = passkey_buttons(page)
-    assert len(buttons) == 1 and " hidden" in buttons[0] and "패스키 추가" in page
-    assert '<input class="sc-input" type="text" id="passkey-name"' in page
-    assert re.search(r'data-passkey-ui hidden>\s*<label[^>]*for="passkey-name"', page)
+    assert len(passkey_buttons(page)) == 1 and "패스키 추가" in page
+    # The add form is what starts hidden; the script shows it where passkeys work.
+    assert re.search(r"<form[^>]*data-passkey-form data-passkey-ui hidden>", page)
+    assert re.search(r'<input class="sc-input" type="text" id="passkey-name"', page)
     assert not re.search(r"<script(?![^>]*\bsrc=)", page)
 
 
