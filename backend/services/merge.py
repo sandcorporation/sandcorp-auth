@@ -5,6 +5,9 @@ account holds to the owner and removes it, without anyone losing data downstream
 
 - its social logins (`ExternalIdentity`) move to the owner; if the owner already has a login of
   the same provider, nothing is done (`MergeRefused`);
+- its passkeys move to the owner, each keeping its own `user_handle`; if the two together would
+  pass `MAX_PASSKEYS`, nothing is done (`MergeRefused`). A moved passkey then signs the owner in
+  and counts as the owner's step-up, so the report counts them;
 - its live consents move to the owner (one the owner already has for the same client and
   resource gets the member's scopes added);
 - its refresh token families are revoked and its sessions deleted;
@@ -21,13 +24,14 @@ from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
 from django.db import transaction
 
-from accounts.models import ExternalIdentity, Member, TermsAgreement
+from accounts.models import ExternalIdentity, Member, Passkey, TermsAgreement
 from adapters.clock import get_clock
 from oauth.models import Client, Consent, RefreshTokenFamily
 from oauth.tokens import revoke_family
 from services import audit
 from services.locks import lock_account
 from services.members import is_member
+from services.passkeys import MAX_PASSKEYS
 from services.webhooks import enqueue_user_merged
 
 REVOKE_REASON = "account_merged"
@@ -42,6 +46,7 @@ class MergeReport:
     from_sub: str
     to_sub: str
     identities: list[str] = field(default_factory=list)
+    passkeys: int = 0
     consents_moved: int = 0
     consents_combined: int = 0
     families_revoked: int = 0
@@ -94,6 +99,13 @@ def merge_member_into_owner(
         )
         if taken:
             raise MergeRefused(f"{into_username} already has a login of {', '.join(sorted(taken))}")
+        moving = Passkey.objects.filter(user=source).count()
+        owned = Passkey.objects.filter(user=target).count()
+        if owned + moving > MAX_PASSKEYS:
+            raise MergeRefused(
+                f"{into_username} would have {owned + moving} passkeys "
+                f"(more than {MAX_PASSKEYS}): {owned} there, {moving} to move"
+            )
         consents = list(Consent.objects.filter(user=source, revoked_at__isnull=True).order_by("pk"))
         existing = {
             (c.client_id, c.resource_id): c
@@ -111,6 +123,7 @@ def merge_member_into_owner(
             from_sub=source.username,
             to_sub=target.username,
             identities=providers,
+            passkeys=moving,
             consents_moved=len(consents) - len(combined),
             consents_combined=len(combined),
             families_revoked=len(families),
@@ -132,6 +145,7 @@ def merge_member_into_owner(
         for family in families:
             revoke_family(family, REVOKE_REASON)
         ExternalIdentity.objects.filter(user=source).update(user=target)
+        Passkey.objects.filter(user=source).update(user=target)
         queued = enqueue_user_merged(source.username, target.username, clients)
         audit.record(
             audit.MEMBER_MERGED,
@@ -140,6 +154,7 @@ def merge_member_into_owner(
                 "from_sub": source.username,
                 "to_sub": target.username,
                 "identities": list(providers),
+                "passkeys": moving,
                 "consents_moved": report.consents_moved,
                 "consents_combined": report.consents_combined,
                 "families_revoked": report.families_revoked,

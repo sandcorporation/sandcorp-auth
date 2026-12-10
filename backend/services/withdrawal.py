@@ -28,7 +28,7 @@ from django.db import transaction
 from django.db.models import QuerySet
 from sandcorp_kit.core.models import Outbox
 
-from accounts.models import ExternalIdentity, Member, TermsAgreement
+from accounts.models import ExternalIdentity, Member, Passkey, TermsAgreement
 from adapters.clock import get_clock
 from audit.models import AuditEvent
 from oauth.models import Client, Consent, RefreshTokenFamily, WebhookDelivery
@@ -77,6 +77,7 @@ def withdraw_member(user: User) -> bool:
             )
         ]
         ExternalIdentity.objects.filter(user=user).delete()
+        Passkey.objects.filter(user=user).delete()
         AuditEvent.objects.filter(actor=sub).exclude(ip="").update(ip="")
         queued = enqueue_user_deleted(sub, now, clients)
         audit.record(

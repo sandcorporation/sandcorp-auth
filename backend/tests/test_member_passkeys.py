@@ -227,8 +227,10 @@ def test_a_withdrawn_member_cannot_sign_in_with_the_passkey(
 
     assert done.status_code == 400
     assert "_auth_user_id" not in browser.session
+    # The withdrawal deleted the passkey (#215): the credential is simply unknown now.
+    assert not Passkey.objects.filter(pk=member_passkey.pk).exists()
     event = AuditEvent.objects.get(kind=audit.LOGIN_PASSKEY_FAILED)
-    assert event.detail == {"reason": "account_inactive", "passkey_id": member_passkey.pk}
+    assert event.detail == {"reason": "unknown_credential"}
 
 
 def test_a_deactivated_member_cannot_sign_in_with_the_passkey(
