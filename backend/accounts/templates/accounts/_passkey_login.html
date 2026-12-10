@@ -1,0 +1,5 @@
+{% load static %}<div class="auth-stack" data-passkey-login data-options-url="/login/passkey/options" data-verify-url="/login/passkey/verify" data-csrf="{{ csrf_token }}" data-next="{{ next }}" data-failed="패스키를 확인하지 못했습니다. 다시 시도하세요.">
+  <button type="button" class="sc-btn sc-btn--block" data-passkey-action data-passkey-ui hidden>패스키로 로그인</button>
+  <p class="auth-meta-text" data-passkey-unsupported hidden>이 브라우저에서는 패스키를 쓸 수 없습니다.</p>
+  <p class="auth-meta-text" role="alert" data-passkey-error hidden></p>
+</div>

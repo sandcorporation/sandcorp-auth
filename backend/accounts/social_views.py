@@ -15,7 +15,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from accounts.models import ExternalIdentity, TermsAgreement
+from accounts.models import ExternalIdentity, Passkey, TermsAgreement
 from accounts.session import OWNER_ENROLLMENT_NOTICE, add_login_notice, safe_next
 from adapters.clock import get_clock
 from core.http import client_ip
@@ -351,6 +351,7 @@ def account(request: HttpRequest) -> HttpResponse:
             for p in configured_providers().values()
             if p.name not in linked_providers
         ],
+        "passkeys": list(Passkey.objects.filter(user_id=user.pk).order_by("created_at", "pk")),
         "apps": [] if is_owner else connected_apps(user),
         "agreements": []
         if is_owner

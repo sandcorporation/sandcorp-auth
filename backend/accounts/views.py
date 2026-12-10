@@ -64,14 +64,13 @@ def _finish(request: HttpRequest, user: User, *, enrolled_now: bool = False) -> 
 @require_http_methods(["GET", "POST"])
 def login_view(request: HttpRequest) -> HttpResponse:
     next_url = safe_next(request, request.POST.get("next") or request.GET.get("next"))
+    app = authorize_client(next_url)  # once: a metadata document URL may be fetched (#152)
     # A social login session of the owner stays here: password + TOTP again (step-up, #100).
-    if (
-        request.user.is_authenticated
-        and request.method == "GET"
-        and not is_weak_owner_session(request)
-    ):
+    # For an app's `/authorize` the question is the one `/authorize` asks, so the two screens
+    # never send each other round (#210).
+    step_up = is_weak_owner_session(request, app)
+    if request.user.is_authenticated and request.method == "GET" and not step_up:
         return redirect(next_url or "accounts:home")
-    step_up = is_weak_owner_session(request)
     error = None
     username = ""
     if request.method == "POST":
@@ -91,7 +90,6 @@ def login_view(request: HttpRequest) -> HttpResponse:
             wait = login_failed(audit.LOGIN_PASSWORD_FAILED, username, ip, "password")
         error = locked_message(wait) if wait else "아이디 또는 비밀번호가 맞지 않습니다."
     notices = take_login_notices(request)
-    app = authorize_client(next_url)  # once: a metadata document URL may be fetched (#152)
     signs_up = members_may_sign_in(app)
     social = [] if step_up else social_buttons(next_url, app)
     owner_open = bool(error or username) or not signs_up or OWNER_ENROLLMENT_NOTICE in notices
@@ -102,6 +100,9 @@ def login_view(request: HttpRequest) -> HttpResponse:
         "username": username,
         "next": next_url or "",
         "step_up": step_up,
+        # A step-up for an app's `/authorize` asks for password + TOTP: a passkey would only
+        # come back here (#210).
+        "passkey_in_step_up": app is None,
         "notices": notices,
         "social": social,
         "signs_up": signs_up,

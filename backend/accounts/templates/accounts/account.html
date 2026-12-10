@@ -1,4 +1,5 @@
 {% extends "accounts/base.html" %}
+{% load static %}
 {% block title %}내 계정{% endblock %}
 {% block masthead_meta %}내 계정{% endblock %}
 {% block content %}
@@ -29,6 +30,31 @@
     {% endfor %}
   </div>
   {% endif %}
+</section>
+
+<section class="auth-section" data-slot="passkeys">
+  <h2>패스키</h2>
+  {% if passkeys %}
+  <ul class="sc-list">
+    {% for k in passkeys %}
+    <li>
+      <span><span class="sc-list-title">{{ k.name }}</span>
+        <span class="auth-meta-text auth-scope-desc">{{ k.created_at|date:"Y-m-d" }} 등록{% if k.last_used_at %} · 마지막 사용 {{ k.last_used_at|date:"Y-m-d" }}{% endif %}</span></span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="auth-meta-text">등록된 패스키가 없습니다.</p>
+  {% endif %}
+  <div class="auth-stack auth-subtle" data-passkey-register data-options-url="/account/passkeys/options" data-verify-url="/account/passkeys" data-csrf="{{ csrf_token }}" data-failed="패스키를 등록하지 못했습니다. 다시 시도하세요.">
+    <div class="sc-field" data-passkey-ui hidden>
+      <label class="sc-field-label" for="passkey-name">패스키 이름</label>
+      <input class="sc-input" type="text" id="passkey-name" name="name" maxlength="50" autocomplete="off" required>
+    </div>
+    <button type="button" class="sc-btn sc-btn--secondary" data-passkey-action data-passkey-ui hidden>패스키 추가</button>
+    <p class="auth-meta-text" data-passkey-unsupported hidden>이 브라우저에서는 패스키를 쓸 수 없습니다.</p>
+    <p class="auth-meta-text" role="alert" data-passkey-error hidden></p>
+  </div>
 </section>
 
 {% if not is_owner %}
@@ -86,4 +112,5 @@
 {% endif %}
 
 <form method="post" action="/logout" class="auth-section">{% csrf_token %}<button type="submit" class="auth-link-button">로그아웃</button></form>
+<script src="{% static 'passkey.js' %}" defer></script>
 {% endblock %}

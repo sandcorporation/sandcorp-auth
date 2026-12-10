@@ -1,7 +1,16 @@
 from django.conf import settings
 from django.db import models
+from django.db.backends.base.base import BaseDatabaseWrapper
 
 from core.sealed_field import SealedField
+
+
+class VarBinaryField(models.BinaryField):  # type: ignore[type-arg]
+    """Bytes in a `VARBINARY(max_length)` column: unlike `BinaryField`'s `longblob`, MySQL can
+    index and enforce unique on it (a passkey's credential id, up to 1023 bytes)."""
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        return f"varbinary({self.max_length})"
 
 
 class TotpDevice(models.Model):
@@ -140,3 +149,31 @@ class TermsAgreement(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user_id} → {self.document}"
+
+
+class Passkey(models.Model):
+    """A WebAuthn credential of an account (#210): the owner's or a member's. Only the public
+    key is kept (COSE bytes, no secret, so not sealed). `user_handle` is random per account and
+    shared by all its passkeys: the first one makes it, the next ones inherit it; it carries no
+    id or email. The name is the account holder's own label (at most 50 characters)."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="passkeys"
+    )
+    # The authenticator's credential id (at most 1023 bytes by the WebAuthn spec).
+    credential_id = VarBinaryField(max_length=1023, unique=True)
+    public_key = models.BinaryField()
+    sign_count = models.PositiveIntegerField(default=0)
+    user_handle = VarBinaryField(max_length=64)
+    transports = models.JSONField(default=list, blank=True)
+    backed_up = models.BooleanField(default=False)
+    name = models.CharField("이름", max_length=50)
+    created_at = models.DateTimeField("등록 시각")
+    last_used_at = models.DateTimeField("마지막 사용", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "패스키"
+        verbose_name_plural = "패스키"
+
+    def __str__(self) -> str:
+        return f"패스키 {self.pk}"
