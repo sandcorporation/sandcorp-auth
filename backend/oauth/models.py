@@ -32,22 +32,48 @@ def _live_marker(condition: Q) -> models.GeneratedField:
 
 
 class SigningKey(models.Model):
-    """An Ed25519 key that signs access tokens. The private half is stored sealed.
+    """A key that signs tokens (EdDSA = Ed25519, RS256 = RSA). The private half is stored sealed.
 
-    Exactly one key is active (it signs new tokens). Rotation retires the active key
-    (`retired_at`); a retired key stays in the JWKS for ACCESS_TOKEN_LIFETIME afterwards.
+    One key per algorithm is active (it signs new tokens of that algorithm). Rotation retires the
+    active key of the algorithm (`retired_at`); a retired key stays in the JWKS for
+    ACCESS_TOKEN_LIFETIME afterwards. #223: RS256 is only for the machine tokens of a resource
+    that asks for it (`Resource.machine_token_alg`).
     """
 
+    class Algorithm(models.TextChoices):
+        EDDSA = "EdDSA", "EdDSA"
+        RS256 = "RS256", "RS256"
+
     kid = models.CharField(max_length=64, unique=True)
-    # base64url (no padding) of the raw 32-byte public key: the JWK `x` value.
-    public_key = models.CharField(max_length=64)
-    # The raw 32-byte private key, base64 and sealed with sandcorp-kit's `EncryptedField` (#171,
-    # #186). A `SealedField`: loading a row does not open it (`services.crypto.open_sealed`).
+    # db_default: the release before this one keeps inserting keys without the column during a
+    # roll-over.
+    algorithm = models.CharField(
+        max_length=16,
+        choices=Algorithm.choices,
+        default=Algorithm.EDDSA,
+        db_default=Algorithm.EDDSA,
+    )
+    # EdDSA: base64url (no padding) of the raw 32-byte public key, the JWK `x` value.
+    # RS256: base64url (no padding) of the modulus, the JWK `n` value (`e` is always 65537).
+    public_key = models.CharField(max_length=1024)
+    # EdDSA: the raw 32-byte private key. RS256: the PKCS#8 DER of the private key. Base64 and
+    # sealed with sandcorp-kit's `EncryptedField` (#171, #186). A `SealedField`: loading a row
+    # does not open it (`services.crypto.open_sealed`).
     private_key_sealed = SealedField(editable=False)
     created_at = models.DateTimeField()
     active = models.BooleanField(default=False)
     retired_at = models.DateTimeField(null=True, blank=True)
-    active_marker = _live_marker(Q(active=True))
+    # 1 for the active EdDSA key, 2 for the active RS256 key, NULL for the retired: a plain
+    # unique constraint over it lets one key per algorithm be active (MySQL has no partial index).
+    active_marker = models.GeneratedField(
+        expression=Case(
+            When(Q(active=True, algorithm="EdDSA"), then=Value(1)),
+            When(Q(active=True, algorithm="RS256"), then=Value(2)),
+            default=Value(None),
+        ),
+        output_field=models.SmallIntegerField(null=True),
+        db_persist=True,
+    )
 
     class Meta:
         verbose_name = "서명 키"
@@ -65,6 +91,15 @@ class Resource(models.Model):
 
     name = models.CharField(max_length=100)
     url = models.URLField(unique=True)
+    # How the access tokens of machine clients bound to this resource are signed (#223): EdDSA,
+    # or RS256 for a caller that takes no EdDSA. Set with `manage.py resources machine-token-alg`.
+    machine_token_alg = models.CharField(
+        "기계 토큰 서명 알고리즘",
+        max_length=16,
+        choices=SigningKey.Algorithm.choices,
+        default=SigningKey.Algorithm.EDDSA,
+        db_default=SigningKey.Algorithm.EDDSA,
+    )
 
     class Meta:
         verbose_name = "리소스"

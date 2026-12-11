@@ -75,6 +75,20 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
    ```
 
    활성 키가 이미 있으면 종료 코드 1로 거부한다(그대로 두면 된다).
+
+   **RS256 기계 토큰이 필요할 때만(#223, ADR 0006 덧붙임)** — 서명 알고리즘이 RS/ES/PS뿐인 바깥 서비스가 우리 기계 토큰을 받는 경우. 순서를 지킨다:
+
+   ```sh
+   # 1) RS256 키(RSA 3072비트, 개인키는 봉인) — 활성 RS256 키가 없는데 지정 리소스 토큰을 요청하면 서버 오류(EdDSA로 대신 서명하지 않는다)
+   docker exec -it sandcorp-auth-web-1 python manage.py signing_keys create --algorithm RS256
+   # 2) 그 리소스의 기계 토큰을 RS256으로 지정(기본 EdDSA; 되돌리기 --alg EdDSA, 확인 resources list)
+   docker exec -it sandcorp-auth-web-1 python manage.py resources machine-token-alg --resource <리소스 URL> --alg RS256
+   # 3) 그 리소스에 묶인 기계 클라이언트 만들기(clients create-machine)
+   ```
+
+   회전은 `signing_keys rotate --algorithm RS256`(이전 RS256 키는 10분 동안 JWKS에 남는다).
+
+   **0021 이전 판으로 되돌리기 전에(#223)**: 이미지만 되돌리면 안 된다. 활성 RS256 키가 남아 있으면 옛 `active_signing_key()`가 정렬 없는 `filter(active=True).first()`로 RSA 행을 집을 수 있고, 그 키를 Ed25519로 읽다 실패해 모든 토큰 발급이 500이 된다. 먼저 `docker exec -it sandcorp-auth-web-1 python manage.py migrate oauth 0020`을 돌려 RS256 키 행을 지운다(되돌림이 지운다. RS256 지정 리소스의 열도 함께 사라진다). 그 뒤 옛 이미지를 띄운다. 시험 `test_going_back_to_0020_after_a_rotation_leaves_one_active_eddsa_key`.
 5. **대표 계정 만들기** — username은 `farrar142`(토큰 `sub`이자 사이트 설정 `AUTH_OWNER_SUB`).
 
    ```sh
@@ -132,8 +146,8 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 
 | 할 일 | 명령 / 자리 | 설명 |
 | --- | --- | --- |
-| 서명 키 회전 | `manage signing_keys rotate` | 새 활성 키를 만들고 이전 키는 **10분 동안** JWKS에 남긴다(그동안 이전 키로 서명된 액세스 토큰(수명 10분)이 검증된다). 사이트는 모르는 `kid`를 만나면 JWKS를 다시 받는다 |
-| 서명 키 목록 | `manage signing_keys list` | `kid`·상태(active/retired)·만든 시각·은퇴 시각 |
+| 서명 키 회전 | `manage signing_keys rotate [--algorithm RS256]` | 알고리즘(기본 EdDSA)마다 활성 키가 하나다. 새 활성 키를 만들고 이전 키는 **10분 동안** JWKS에 남긴다(그동안 이전 키로 서명된 액세스 토큰(수명 10분)이 검증된다). 사이트는 모르는 `kid`를 만나면 JWKS를 다시 받는다 |
+| 서명 키 목록 | `manage signing_keys list` | `kid`·상태(active/retired)·만든 시각·은퇴 시각·알고리즘 |
 | 비밀번호 초기화 | `docker exec -it sandcorp-auth-web-1 python manage.py owner set-password` | 프롬프트로 새 비밀번호 |
 | TOTP 초기화(폰 분실) | `manage owner reset-totp` | 장치를 지운다. 다음 로그인에서 다시 등록한다 |
 | 클라이언트 시크릿 재발급 | `manage clients rotate-secret --client-id=<id>`(기밀·기계) 또는 admin 클라이언트 변경 화면 「시크릿 재발급」 | 옛 시크릿은 **즉시** 무효. 새 시크릿을 사이트 `.env`에 넣고 사이트를 다시 배포할 때까지 그 사이트 관리 화면 로그인이 실패한다 |

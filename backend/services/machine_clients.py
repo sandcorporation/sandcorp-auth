@@ -15,10 +15,10 @@ from django.contrib.auth.hashers import make_password
 from django.db import transaction
 
 from adapters.clock import get_clock
-from oauth.models import Client, Resource
+from oauth.models import Client, Resource, SigningKey
 from services import audit
 from services.confidential_clients import SECRET_BYTES, IssuedClient
-from services.signing import new_client_id, random_token
+from services.signing import ALGORITHMS, new_client_id, random_token
 
 MACHINE: Final = "machine"  # the `acct` claim of a machine token
 MACHINE_SUB_PREFIX: Final = "client:"
@@ -34,6 +34,14 @@ class UnknownResource(MachineClientError):
 
 class UnknownScope(MachineClientError):
     pass
+
+
+class UnknownAlgorithm(MachineClientError):
+    pass
+
+
+class NoKeyForAlgorithm(MachineClientError):
+    """The algorithm has no active signing key, so no token could be signed with it."""
 
 
 class ResourceRefused(MachineClientError):
@@ -92,6 +100,31 @@ def create_machine_client(
         },
     )
     return IssuedClient(client, secret)
+
+
+def set_machine_token_alg(resource: Resource, algorithm: str, *, actor: str, ip: str = "") -> None:
+    """Choose how the machine tokens of `resource` are signed (#223): EdDSA, or RS256 for a
+    caller that takes no EdDSA. Only the signing of the token changes: the claims and lifetime are
+    the same. The RS256 key has to exist when a token is asked for
+    (`signing_keys create --algorithm RS256`), otherwise the request fails and no token is signed
+    with EdDSA instead — so the choice is refused while the algorithm has no active key.
+    Raises UnknownAlgorithm or NoKeyForAlgorithm."""
+    if algorithm not in ALGORITHMS:
+        raise UnknownAlgorithm(f"서명 알고리즘이 아닙니다: {algorithm} ({', '.join(ALGORITHMS)})")
+    if not SigningKey.objects.filter(active=True, algorithm=algorithm).exists():
+        raise NoKeyForAlgorithm(
+            f"활성 {algorithm} 서명 키가 없습니다. "
+            f"먼저 `signing_keys create --algorithm {algorithm}`를 실행하세요."
+        )
+    previous = resource.machine_token_alg
+    Resource.objects.filter(pk=resource.pk).update(machine_token_alg=algorithm)
+    resource.machine_token_alg = algorithm
+    audit.record(
+        audit.RESOURCE_MACHINE_TOKEN_ALG_CHANGED,
+        actor=actor,
+        ip=ip,
+        detail={"resource": resource.url, "alg": algorithm, "previous": previous},
+    )
 
 
 def machine_grant(

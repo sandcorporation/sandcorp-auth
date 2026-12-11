@@ -235,11 +235,22 @@ def test_the_migration_chain_seals_fernet_rows_and_leaves_kid_and_jwks_alone(
     assert "accounts.TotpDevice.secret_encrypted: filled=1 skipped=0 failed=0" in printed
     assert "oauth.SigningKey.private_key_encrypted: filled=1 skipped=0 failed=0" in printed
     assert "oauth.Client.webhook_secret_encrypted: filled=1" in printed
-    jwks_before = client.get("/.well-known/jwks.json").content
+    public = b64url(Ed25519PrivateKey.from_private_bytes(SEED).public_key().public_bytes_raw())
 
     _migrate_to_head()  # the rest: Fernet columns out, sealed ones NOT NULL
 
-    assert client.get("/.well-known/jwks.json").content == jwks_before  # byte for byte
+    assert client.get("/.well-known/jwks.json").json() == {  # the key, unchanged
+        "keys": [
+            {
+                "kty": "OKP",
+                "crv": "Ed25519",
+                "kid": "fernet-kid",
+                "x": public,
+                "alg": "EdDSA",
+                "use": "sig",
+            }
+        ]
+    }
     assert [row.kid for row in list_signing_keys()] == ["fernet-kid"]
     site.refresh_from_db()
     device = TotpDevice.objects.get(pk=device.pk)
