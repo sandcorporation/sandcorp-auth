@@ -76,7 +76,9 @@ class ScopeInline(_ScopeInline):
 class ResourceAdmin(_ResourceAdmin):
     """Resources (token audiences) with their scopes edited inline."""
 
-    list_display = ["name", "url"]
+    list_display = ["name", "url", "machine_token_alg"]
+    # Read only: changed with `manage.py resources machine-token-alg`, which leaves an audit record.
+    readonly_fields = ["machine_token_alg"]
     inlines = [ScopeInline]
 
     def save_formset(
