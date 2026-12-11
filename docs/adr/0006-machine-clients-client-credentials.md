@@ -32,4 +32,4 @@ promptlab의 Windows 끝에서 끝 스모크(Jenkins Windows 노드)가 사람 �
 3. **디스커버리 문서는 바꾸지 않는다.** `id_token_signing_alg_values_supported`는 OIDC Discovery에서 ID 토큰의 알고리즘 목록이고, ID 토큰은 계속 EdDSA뿐이다. RFC 8414에는 액세스 토큰 서명 알고리즘을 알리는 필드가 없고(액세스 토큰은 자원 서버와 JWKS로 약속한 값이다) 거기에 RS256을 더하면 사람 로그인 클라이언트가 ID 토큰을 RS256으로 기대하게 된다. 그래서 사람 로그인 클라이언트가 보는 값은 그대로다.
 4. **EdDSA 검증기는 고치지 않는다.** 사이트 검증 규칙 J3은 `kty=OKP`·`crv=Ed25519`가 아닌 JWKS 키를 버린다(참조 구현 `reference_validator`, 키트 벡터가 같다). `/userinfo`의 검증도 `kty=RSA` 키를 버린다.
 
-운영 순서: RS256 키 만들기 → 리소스 지정 → 기계 클라이언트 만들기(`docs/operations.md` 2절). 마이그레이션 `oauth.0021`은 `oauth_signingkey`·`oauth_resource`만 바꾸고(사용자·동의·토큰 표는 그대로), 되돌리면 RS256 키 행을 지운다.
+운영 순서: RS256 키 만들기 → 리소스 지정 → 기계 클라이언트 만들기(`docs/operations.md` 2절). 마이그레이션 `oauth.0021`은 `oauth_signingkey`·`oauth_resource`만 바꾸고(사용자·동의·토큰 표는 그대로), 되돌리면 RS256 키 행을 지운다. **코드(이미지)만 0021 이전으로 되돌리면 안 된다** — 활성 RS256 키가 남은 채 옛 이미지가 뜨면 옛 `active_signing_key()`(정렬 없는 `filter(active=True).first()`)가 RSA 행을 집어 `Ed25519PrivateKey.from_private_bytes`가 실패하고 모든 토큰 발급이 500이 된다. 이전 판으로 돌리기 전에 `migrate oauth 0020`으로 RS256 행을 먼저 지운다(`docs/operations.md` 2절). `resources machine-token-alg --alg RS256`은 활성 RS256 키가 없으면 거절한다.

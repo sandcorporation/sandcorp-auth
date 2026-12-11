@@ -3,7 +3,7 @@ from argparse import ArgumentParser
 from django.core.management.base import BaseCommand, CommandError
 
 from oauth.models import Resource
-from services.machine_clients import UnknownAlgorithm, set_machine_token_alg
+from services.machine_clients import NoKeyForAlgorithm, UnknownAlgorithm, set_machine_token_alg
 from services.signing import ALGORITHMS
 
 ACTOR = "manage.py resources"
@@ -30,7 +30,7 @@ class Command(BaseCommand):
                 raise CommandError(f"리소스가 없습니다: {url}", returncode=1)
             try:
                 set_machine_token_alg(resource, str(options["alg"]), actor=ACTOR)
-            except UnknownAlgorithm as error:
+            except (UnknownAlgorithm, NoKeyForAlgorithm) as error:
                 raise CommandError(str(error), returncode=1) from None
             self.stdout.write(f"{url}의 기계 토큰 서명 알고리즘: {resource.machine_token_alg}")
         else:

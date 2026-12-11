@@ -161,10 +161,15 @@ def test_discovery_still_lists_only_eddsa_for_id_tokens(client: Client, both_key
 
 
 def test_rs256_resource_without_an_active_rs256_key_fails_loudly_not_with_eddsa(
-    client: Client, resources: tuple[Resource, Resource], signing_key: SigningKey
+    client: Client,
+    resources: tuple[Resource, Resource],
+    signing_key: SigningKey,
+    rsa_keygen: list[int],
 ) -> None:
     promptlab, _ = resources
+    create_signing_key(RS256)
     set_machine_token_alg(promptlab, RS256, actor="test")
+    SigningKey.objects.filter(algorithm=RS256).update(active=False)  # the key is gone later
     issued = create_machine_client("스모크", PROMPTLAB, ["smoke.submit"], actor="test")
     client.raise_request_exception = False
 
@@ -316,7 +321,9 @@ def test_rsa_key_material_comes_from_the_key_generator_not_the_randomness_adapte
 
 
 def test_set_machine_token_alg_validates_audits_and_the_command_lists_it(
-    resources: tuple[Resource, Resource], capsys: pytest.CaptureFixture[str]
+    resources: tuple[Resource, Resource],
+    rsa_signing_key: SigningKey,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     promptlab, _ = resources
 
@@ -338,6 +345,20 @@ def test_set_machine_token_alg_validates_audits_and_the_command_lists_it(
         )
     with pytest.raises(CommandError):
         call_command("resources", "machine-token-alg", "--resource", PROMPTLAB, "--alg", "HS256")
+
+
+def test_rs256_cannot_be_chosen_while_there_is_no_active_rs256_key(
+    resources: tuple[Resource, Resource], signing_key: SigningKey
+) -> None:
+    promptlab, _ = resources
+
+    with pytest.raises(CommandError, match="signing_keys create --algorithm RS256") as raised:
+        call_command("resources", "machine-token-alg", "--resource", PROMPTLAB, "--alg", "RS256")
+
+    assert raised.value.returncode == 1
+    promptlab.refresh_from_db()
+    assert promptlab.machine_token_alg == EDDSA
+    assert not AuditEvent.objects.filter(kind="resource.machine_token_alg_changed").exists()
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
@@ -390,6 +411,28 @@ def test_algorithm_columns_migrate_back_and_forth_keeping_rows_and_other_tables(
         executor.migrate(before)
         old_keys = executor.loader.project_state(before).apps.get_model("oauth", "SigningKey")
         assert sorted(old_keys.objects.values_list("kid", flat=True)) == ["old-kid"]
+    finally:
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_going_back_to_0020_after_a_rotation_leaves_one_active_eddsa_key(
+    rsa_keygen: list[int], frozen_clock: FrozenClock
+) -> None:
+    """Rolling the image back with an RS256 key active would make the old `active_signing_key`
+    (no ordering) pick a row it cannot read; `migrate oauth 0020` drops those rows first."""
+    create_signing_key()
+    create_signing_key(RS256)
+    frozen_clock.advance(60)
+    newest = rotate_signing_key()
+    before = [("oauth", "0020_passkey_step_up")]
+    try:
+        executor = MigrationExecutor(connection)
+        executor.migrate(before)
+        old_keys = executor.loader.project_state(before).apps.get_model("oauth", "SigningKey")
+        assert [key.kid for key in old_keys.objects.filter(active=True)] == [newest.kid]
+        assert old_keys.objects.count() == 2  # the retired EdDSA key stays
     finally:
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes())

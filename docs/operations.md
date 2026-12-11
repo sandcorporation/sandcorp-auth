@@ -87,6 +87,8 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
    ```
 
    회전은 `signing_keys rotate --algorithm RS256`(이전 RS256 키는 10분 동안 JWKS에 남는다).
+
+   **0021 이전 판으로 되돌리기 전에(#223)**: 이미지만 되돌리면 안 된다. 활성 RS256 키가 남아 있으면 옛 `active_signing_key()`가 정렬 없는 `filter(active=True).first()`로 RSA 행을 집을 수 있고, 그 키를 Ed25519로 읽다 실패해 모든 토큰 발급이 500이 된다. 먼저 `docker exec -it sandcorp-auth-web-1 python manage.py migrate oauth 0020`을 돌려 RS256 키 행을 지운다(되돌림이 지운다. RS256 지정 리소스의 열도 함께 사라진다). 그 뒤 옛 이미지를 띄운다. 시험 `test_going_back_to_0020_after_a_rotation_leaves_one_active_eddsa_key`.
 5. **대표 계정 만들기** — username은 `farrar142`(토큰 `sub`이자 사이트 설정 `AUTH_OWNER_SUB`).
 
    ```sh

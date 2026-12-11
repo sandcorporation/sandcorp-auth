@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.db import IntegrityError, connection
+from django.db import IntegrityError, connection, transaction
 from django.test import Client
 from sandcorp_kit.core import worker as kit_worker
 from sandcorp_kit.core.models import Outbox
@@ -43,7 +43,7 @@ from services.passkeys import (
     begin_registration,
     finish_registration,
 )
-from services.signing import ActiveSigningKeyExists, create_signing_key
+from services.signing import RS256, ActiveSigningKeyExists, create_signing_key
 from services.social import SignInResult, link_identity, sign_in, unlink_identity
 from services.webhooks import OUTBOX_TOPIC, set_webhook
 from services.withdrawal import withdraw_member
@@ -103,6 +103,40 @@ def test_concurrent_signing_key_creation_leaves_one_active_key() -> None:
     assert len(winners) == 1
     assert all(isinstance(r, ActiveSigningKeyExists | IntegrityError) for r in losers), losers
     assert SigningKey.objects.filter(active=True).count() == 1
+
+
+def test_concurrent_rs256_key_creation_leaves_one_active_key_per_algorithm(
+    rsa_keygen: list[int],
+) -> None:
+    create_signing_key()  # the EdDSA key does not stand in the RS256 key's way
+
+    results = race(partial(create_signing_key, RS256))
+
+    winners = [r for r in results if isinstance(r, SigningKey)]
+    losers = [r for r in results if not isinstance(r, SigningKey)]
+    assert len(winners) == 1
+    assert all(isinstance(r, ActiveSigningKeyExists | IntegrityError) for r in losers), losers
+    assert SigningKey.objects.filter(active=True, algorithm=RS256).count() == 1
+    assert SigningKey.objects.filter(active=True).count() == 2
+
+
+def test_the_database_refuses_a_second_active_key_of_an_algorithm(
+    rsa_keygen: list[int],
+) -> None:
+    create_signing_key()
+    create_signing_key(RS256)
+
+    for algorithm in ("EdDSA", RS256):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            SigningKey.objects.create(
+                kid=f"second-{algorithm}",
+                algorithm=algorithm,
+                public_key="x",
+                private_key_sealed="x",
+                created_at=NOW,
+                active=True,
+            )
+    assert SigningKey.objects.filter(active=True).count() == 2
 
 
 def test_concurrent_sign_ups_with_one_identity_make_one_member() -> None:
