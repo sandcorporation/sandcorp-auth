@@ -144,7 +144,7 @@ def test_list_shows_keys_with_state(
     call_command("signing_keys", "list")
 
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].split() == ["kid", "state", "created_at", "retired_at"]
+    assert lines[0].split() == ["kid", "state", "created_at", "retired_at", "alg"]
     assert [line.split()[1] for line in lines[1:]] == ["active", "retired"]
     assert lines[1].split()[3] == "-"
     assert lines[2].split()[3] == "2026-01-01T00:01:00+00:00"

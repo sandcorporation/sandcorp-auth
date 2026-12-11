@@ -37,9 +37,10 @@ from adapters.social_http import set_provider_http
 from adapters.webhook_http import set_webhook_http
 from oauth.models import Client as OAuthClient
 from oauth.models import SigningKey
+from services import signing
 from services.members import ExternalProfile, create_member
 from services.owner import create_owner
-from services.signing import create_signing_key
+from services.signing import RS256, create_signing_key
 from services.terms import agree_to_terms, current_documents
 from services.totp import current_code, enrollment_device
 from tests.fake_authenticator import FakeAuthenticator
@@ -108,6 +109,31 @@ def recording_randomness() -> Iterator[RecordingRandomness]:
 def signing_key(db: None) -> SigningKey:
     """An active signing key (same as `manage.py signing_keys create`)."""
     return create_signing_key()
+
+
+@pytest.fixture(scope="session")
+def _rsa_test_key() -> RSAPrivateKey:
+    """One RSA key of the production size for the whole run (generating one costs a second)."""
+    return rsa.generate_private_key(public_exponent=65537, key_size=signing.RSA_KEY_BITS)
+
+
+@pytest.fixture
+def rsa_keygen(_rsa_test_key: RSAPrivateKey, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """`signing.generate_rsa_key` hands out the shared key (sizes asked for are recorded)."""
+    sizes: list[int] = []
+
+    def generate(bits: int) -> RSAPrivateKey:
+        sizes.append(bits)
+        return _rsa_test_key
+
+    monkeypatch.setattr(signing, "generate_rsa_key", generate)
+    return sizes
+
+
+@pytest.fixture
+def rsa_signing_key(db: None, rsa_keygen: list[int]) -> SigningKey:
+    """An active RS256 signing key (same as `manage.py signing_keys create --algorithm RS256`)."""
+    return create_signing_key(RS256)
 
 
 @pytest.fixture

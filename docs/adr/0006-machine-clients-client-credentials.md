@@ -22,3 +22,14 @@ promptlab의 Windows 끝에서 끝 스모크(Jenkins Windows 노드)가 사람 �
 ## 결과
 
 - 리소스 서버 쪽 공용 패키지 `sandcorp-authkit`에는 아직 기계 토큰 검증 함수가 없다. 처음 쓰는 사이트(promptlab) 쪽 티켓에서 더한다.
+
+## 덧붙임: 지정한 리소스의 기계 토큰은 RS256으로 서명한다 (#223, 2026-12-12)
+
+바깥 서비스(워크로드 신원 연합)가 우리 기계 토큰을 신원으로 받으려 하는데, 그쪽은 RS/ES/PS 서명만 받고 EdDSA를 받지 않는다. 그쪽이 요구하는 것(머리 `kid`, `sub`·`iat`·`exp`, `exp-iat` ≤ 1시간, `iss` 바이트 일치, `jti` 한 번)은 우리 기계 토큰이 이미 맞다. 서명 알고리즘만 다르다.
+
+1. **서명 키에 알고리즘을 둔다**(`SigningKey.algorithm`: EdDSA·RS256, 기존 행 EdDSA). 알고리즘마다 활성 키가 하나다(유일 제약의 표지 칼럼이 알고리즘별 값). RS256 키는 RSA 3072비트, 개인키는 PKCS#8 DER을 지금 seed와 같은 봉인(`pack`/`open_sealed`)으로 둔다. `signing_keys create|rotate --algorithm RS256`, 기본은 EdDSA라 옛 사용법은 그대로다. JWKS에는 활성 키와 회전 유예 안의 옛 키가 알고리즘 상관없이 함께 실린다.
+2. **리소스마다 기계 토큰 알고리즘을 정한다**(`Resource.machine_token_alg`, 기본 EdDSA, `resources machine-token-alg`). RS256으로 정한 리소스의 `client_credentials` 토큰만 RS256 키로 서명한다. 사람 토큰·refresh·ID 토큰·userinfo 검증은 EdDSA 그대로다. RS256 활성 키가 없으면 `NoActiveSigningKey`(서버 오류)이고 조용히 EdDSA로 서명하지 않는다 — 받는 쪽이 EdDSA를 못 받는 것이 이 기능의 까닭이라 대신 서명하면 실패가 먼 곳에서 터진다.
+3. **디스커버리 문서는 바꾸지 않는다.** `id_token_signing_alg_values_supported`는 OIDC Discovery에서 ID 토큰의 알고리즘 목록이고, ID 토큰은 계속 EdDSA뿐이다. RFC 8414에는 액세스 토큰 서명 알고리즘을 알리는 필드가 없고(액세스 토큰은 자원 서버와 JWKS로 약속한 값이다) 거기에 RS256을 더하면 사람 로그인 클라이언트가 ID 토큰을 RS256으로 기대하게 된다. 그래서 사람 로그인 클라이언트가 보는 값은 그대로다.
+4. **EdDSA 검증기는 고치지 않는다.** 사이트 검증 규칙 J3은 `kty=OKP`·`crv=Ed25519`가 아닌 JWKS 키를 버린다(참조 구현 `reference_validator`, 키트 벡터가 같다). `/userinfo`의 검증도 `kty=RSA` 키를 버린다.
+
+운영 순서: RS256 키 만들기 → 리소스 지정 → 기계 클라이언트 만들기(`docs/operations.md` 2절). 마이그레이션 `oauth.0021`은 `oauth_signingkey`·`oauth_resource`만 바꾸고(사용자·동의·토큰 표는 그대로), 되돌리면 RS256 키 행을 지운다.

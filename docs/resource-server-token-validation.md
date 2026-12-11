@@ -11,7 +11,7 @@ portfolio(`https://sandcorp.co.kr`)와 뉴스(`https://news.sandcorp.co.kr`)가 
 | 발급자 `iss` | `https://auth.sandcorp.co.kr` |
 | JWKS | `https://auth.sandcorp.co.kr/.well-known/jwks.json` |
 | 인가 서버 메타데이터(RFC 8414) | `https://auth.sandcorp.co.kr/.well-known/oauth-authorization-server` |
-| 서명 알고리즘 | `EdDSA`(Ed25519)만. JWK는 `kty=OKP`, `crv=Ed25519` |
+| 서명 알고리즘 | `EdDSA`(Ed25519). JWK는 `kty=OKP`, `crv=Ed25519`. JWKS에는 RS256용 `kty=RSA` 키도 섞여 있을 수 있다(J3이 버린다, 12절 끝) |
 | 액세스 토큰 수명 | 10분(`exp - iat = 600`) |
 | 키 회전 유예 | 10분. 회전 후 이전 키는 10분 동안 JWKS에 남는다 |
 | JWKS 캐시 TTL | 600초 |
@@ -536,6 +536,10 @@ grant_type=client_credentials
 - `resource`는 빼도 되고, 주면 묶인 리소스 URL과 정확히 같아야 한다(다르거나 둘 이상이면 400 `invalid_target`).
 - 시크릿이 틀리면 401 `invalid_client`. 기계 클라이언트가 아닌 클라이언트(기밀)는 400 `unauthorized_client`, 공개·동적·CIMD 클라이언트는 시크릿이 없어 401 `invalid_client`. 기계 클라이언트는 다른 그랜트(`authorization_code`·`refresh_token`)와 `/authorize`를 쓰지 못한다.
 - 응답: `access_token`·`token_type=Bearer`·`expires_in=600`·`scope`. **refresh token은 없다** — 10분이 지나면 같은 요청으로 다시 받는다.
+
+### RS256으로 받아야 하는 바깥 서비스(#223)
+
+바깥 서비스(워크로드 신원 연합 등)가 RS/ES/PS 서명만 받고 EdDSA를 받지 않으면, **그 리소스**의 기계 토큰만 RS256으로 서명하게 정할 수 있다. 클레임·수명·`iss`·`sub`·`aud`·`jti`는 그대로고 서명과 머리(`alg=RS256`, `kid`)만 다르다. 사람 토큰·ID 토큰·지정하지 않은 리소스의 토큰은 늘 EdDSA다. 이 문서의 T2(`alg`는 정확히 `EdDSA`)를 따르는 사이트는 RS256으로 지정한 리소스의 기계 토큰을 받지 못하니, 지정은 그 토큰을 RS256으로 검증할 수 있는 받는 쪽이 있을 때만 한다. JWKS의 RSA 키(`kty=RSA`, `alg=RS256`, `use=sig`, `kid`, `n`, `e`)는 J3이 버리므로 EdDSA 검증기는 그대로 동작한다. 운영 순서는 `docs/operations.md` 2절 끝.
 
 ### 클레임
 

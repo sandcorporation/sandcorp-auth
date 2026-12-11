@@ -145,7 +145,7 @@ def verify_userinfo_token(raw: str) -> UserinfoGrant:
     except jwt.InvalidTokenError as error:
         raise UserinfoTokenRejected("malformed") from error
     key = next((jwk for jwk in published_jwks()["keys"] if jwk["kid"] == kid), None)
-    if key is None:
+    if key is None or key["kty"] != "OKP":  # RS256 keys sign machine tokens only (#223)
         raise UserinfoTokenRejected("unknown kid")
     public_key = Ed25519PublicKey.from_public_bytes(jwt.utils.base64url_decode(key["x"]))
     try:

@@ -207,6 +207,7 @@ class SandcorpTokenGenerator(BearerTokenGenerator):  # type: ignore[misc]  # no 
                 client_id=client.client_id,
                 scopes=scopes,
                 acct=MACHINE,
+                algorithm=resource.machine_token_alg,
             ),
             token_type="Bearer",
             expires_in=int(settings.ACCESS_TOKEN_LIFETIME.total_seconds()),

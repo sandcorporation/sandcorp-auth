@@ -18,7 +18,7 @@ from adapters.clock import get_clock
 from oauth.models import Client, Resource
 from services import audit
 from services.confidential_clients import SECRET_BYTES, IssuedClient
-from services.signing import new_client_id, random_token
+from services.signing import ALGORITHMS, new_client_id, random_token
 
 MACHINE: Final = "machine"  # the `acct` claim of a machine token
 MACHINE_SUB_PREFIX: Final = "client:"
@@ -33,6 +33,10 @@ class UnknownResource(MachineClientError):
 
 
 class UnknownScope(MachineClientError):
+    pass
+
+
+class UnknownAlgorithm(MachineClientError):
     pass
 
 
@@ -92,6 +96,25 @@ def create_machine_client(
         },
     )
     return IssuedClient(client, secret)
+
+
+def set_machine_token_alg(resource: Resource, algorithm: str, *, actor: str, ip: str = "") -> None:
+    """Choose how the machine tokens of `resource` are signed (#223): EdDSA, or RS256 for a
+    caller that takes no EdDSA. Only the signing of the token changes: the claims and lifetime are
+    the same. The RS256 key has to exist when a token is asked for
+    (`signing_keys create --algorithm RS256`), otherwise the request fails and no token is signed
+    with EdDSA instead. Raises UnknownAlgorithm."""
+    if algorithm not in ALGORITHMS:
+        raise UnknownAlgorithm(f"서명 알고리즘이 아닙니다: {algorithm} ({', '.join(ALGORITHMS)})")
+    previous = resource.machine_token_alg
+    Resource.objects.filter(pk=resource.pk).update(machine_token_alg=algorithm)
+    resource.machine_token_alg = algorithm
+    audit.record(
+        audit.RESOURCE_MACHINE_TOKEN_ALG_CHANGED,
+        actor=actor,
+        ip=ip,
+        detail={"resource": resource.url, "alg": algorithm, "previous": previous},
+    )
 
 
 def machine_grant(
