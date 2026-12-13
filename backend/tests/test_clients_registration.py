@@ -46,6 +46,7 @@ def test_metadata_declares_endpoints_features_and_cimd(client: Client) -> None:
         "revocation_endpoint": f"{SITE}/revoke",
         "jwks_uri": f"{SITE}/.well-known/jwks.json",
         "userinfo_endpoint": f"{SITE}/userinfo",
+        "end_session_endpoint": f"{SITE}/end-session",
         "response_types_supported": ["code"],
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["EdDSA"],
