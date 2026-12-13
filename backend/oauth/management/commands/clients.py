@@ -11,6 +11,7 @@ from services.confidential_clients import (
 )
 from services.machine_clients import MachineClientError, create_machine_client
 from services.members import set_allows_members
+from services.post_logout_uris import set_post_logout_redirect_uris
 from services.public_clients import create_public_client
 from services.webhooks import InvalidWebhookUrl, set_webhook
 
@@ -34,7 +35,8 @@ class Command(BaseCommand):
         "create-public(한 PC의 loopback에서 도는 프로그램용 공개 클라이언트, ADR 0007), "
         "create-machine(client_credentials로 토큰을 받는 기계 클라이언트), "
         "rotate-secret, members(일반 사용자 허용 켜기·끄기), "
-        "webhook(user.deleted 웹훅 주소·서명 비밀), list. "
+        "webhook(user.deleted 웹훅 주소·서명 비밀), "
+        "logout-uris(앱에서 로그아웃한 뒤 돌아갈 주소), list. "
         "시크릿 원문은 발급할 때 한 번만 출력한다."
     )
 
@@ -116,6 +118,19 @@ class Command(BaseCommand):
             action="store_true",
             help="서명 비밀을 새로 발급한다(옛 것은 즉시 무효)",
         )
+        logout = actions.add_parser(
+            "logout-uris",
+            help="앱에서 로그아웃한 뒤 돌아갈 주소(post_logout_redirect_uri)를 정한다(#225)",
+        )
+        logout.add_argument("--client-id", required=True)
+        logout.add_argument(
+            "--uri",
+            dest="uris",
+            action="append",
+            default=[],
+            help="정확히 일치해야 한다(끝 슬래시 포함). 여러 번 줄 수 있고, 주면 전부 바뀐다",
+        )
+        logout.add_argument("--clear", action="store_true", help="돌아갈 주소를 모두 비운다")
         actions.add_parser("list", help="클라이언트 목록(시크릿 없음)")
 
     def handle(self, *args: object, **options: object) -> None:
@@ -197,6 +212,8 @@ class Command(BaseCommand):
             self.stdout.write(f"{found.name}({found.client_id})의 일반 사용자 허용을 {state}.")
         elif action == "webhook":
             self._webhook(options)
+        elif action == "logout-uris":
+            self._logout_uris(options)
         else:
             for client in Client.objects.select_related("machine_resource").order_by("created_at"):
                 state = "active" if client.active else "inactive"
@@ -211,7 +228,34 @@ class Command(BaseCommand):
                     f"{client.client_id}\t{client.kind}\t{client.registered_via}\t{state}\t"
                     f"{client.name}\t{uris}\t{members}\twebhook={client.webhook_url or 'off'}"
                     + ("\tlogin_info=on" if client.allows_login_info else "")
+                    + (
+                        f"\tlogout_uris={' '.join(client.post_logout_redirect_uris)}"
+                        if client.post_logout_redirect_uris
+                        else ""
+                    )
                 )
+
+    def _logout_uris(self, options: dict[str, object]) -> None:
+        client_id = str(options["client_id"])
+        found = Client.objects.filter(client_id=client_id).first() if client_id.isascii() else None
+        if found is None:
+            raise CommandError(f"클라이언트가 없습니다: {client_id}", returncode=1)
+        uris = options["uris"]
+        assert isinstance(uris, list)
+        if bool(options["clear"]) == bool(uris):
+            raise CommandError("--uri(여러 번 가능)와 --clear 중 하나만 필요합니다.", returncode=1)
+        try:
+            saved = set_post_logout_redirect_uris(found, uris, actor=ACTOR)
+        except InvalidRedirectUri as error:
+            raise CommandError(str(error), returncode=1) from None
+        if not saved:
+            self.stdout.write(
+                f"{found.name}({found.client_id})의 로그아웃 후 돌아갈 주소를 비웠습니다."
+            )
+            return
+        self.stdout.write(
+            f"{found.name}({found.client_id})의 로그아웃 후 돌아갈 주소: {' '.join(saved)}"
+        )
 
     def _webhook(self, options: dict[str, object]) -> None:
         client_id = str(options["client_id"])

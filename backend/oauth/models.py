@@ -172,6 +172,12 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
     client_id = models.CharField(max_length=2048, unique=True, db_collation="ascii_bin")
     name = models.CharField(max_length=200)
     redirect_uris = models.JSONField(default=list)
+    # Where the end-session endpoint may send the browser back (#225, OIDC RP-Initiated Logout):
+    # exact strings only, set by `manage.py clients logout-uris` or the admin. `db_default`: a
+    # container of the previous release inserts clients without this column during a deploy.
+    post_logout_redirect_uris = models.JSONField(
+        "로그아웃 후 돌아갈 URI", default=list, db_default=[], blank=True
+    )
     kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.PUBLIC)
     # Django password hash of the client secret (confidential clients only).
     secret_hash = models.CharField(max_length=256, blank=True, default="")

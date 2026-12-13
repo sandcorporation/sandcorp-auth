@@ -20,4 +20,4 @@ oracle의 Authelia를 sandcorp-auth로 바꾸기로 했다. NPMplus는 oauth2-pr
 - discovery(`/.well-known/openid-configuration`)와 RFC 8414 문서는 한 함수가 만드는 같은 문서다.
 - 리프레시하면 ID 토큰을 다시 낸다(`auth_time`은 처음 로그인 시각, `nonce` 없음 — OIDC Core 12.2). 그래서 리프레시 토큰이 `auth_time`을 기억한다.
 - RS256만 받는 RP가 생기면 그때 ID 토큰 전용 RSA 키(별도 `SigningKey` 종류, JWKS에 `alg=RS256`)를 더한다. 이 ADR을 고쳐 적는다.
-- 로그아웃 전파(RP-initiated logout), 다중 사용자, 그룹 클레임은 범위 밖이다.
+- 인증 서버 세션을 끝내는 로그아웃(RP-initiated logout)은 ADR 0008이 더했다. 다른 앱에 알리는 로그아웃, 다중 사용자, 그룹 클레임은 범위 밖이다.

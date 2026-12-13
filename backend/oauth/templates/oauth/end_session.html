@@ -1,0 +1,13 @@
+{% extends "accounts/base.html" %}
+{% block title %}로그아웃{% endblock %}
+{% block masthead_meta %}<p class="sc-masthead-meta">{% if client %}{{ client.name }}{% else %}Sandcorp 계정{% endif %}</p>{% endblock %}
+{% block content %}
+<h1>로그아웃할까요?</h1>
+<form method="post" action="/end-session" class="auth-decision" data-slot="end-session">
+  {% csrf_token %}
+  {% if client %}<input type="hidden" name="client_id" value="{{ client.client_id }}">{% endif %}
+  {% if address %}<input type="hidden" name="post_logout_redirect_uri" value="{{ address }}">{% if state %}<input type="hidden" name="state" value="{{ state }}">{% endif %}{% endif %}
+  <a class="sc-btn sc-btn--secondary" href="/">취소</a>
+  <button class="sc-btn sc-btn--accent" type="submit" name="confirm" value="1" autofocus>로그아웃</button>
+</form>
+{% endblock %}

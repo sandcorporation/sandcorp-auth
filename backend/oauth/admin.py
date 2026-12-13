@@ -30,6 +30,7 @@ from services.confidential_clients import (
 )
 from services.consents import revoke_consent
 from services.members import record_members_changed, record_scope_members_changed
+from services.post_logout_uris import checked_post_logout_uris, record_logout_uris_changed
 from services.public_clients import public_redirect_uris
 from services.redirect_uris import valid_redirect_uri
 from services.webhooks import InvalidWebhookUrl, set_webhook, validate_webhook_url
@@ -148,6 +149,17 @@ class ClientChangeForm(_ClientForm):
                 "웹훅 URL은 https 주소여야 합니다(포트는 443, 사용자 정보 없이, 500자 이내)"
             ) from None
 
+    def clean_post_logout_redirect_uris(self) -> list[str]:
+        uris: object = self.cleaned_data.get("post_logout_redirect_uris")
+        if uris in (None, ""):
+            return []
+        if not isinstance(uris, list):
+            raise forms.ValidationError("돌아갈 URI는 문자열 목록이어야 합니다")
+        try:
+            return checked_post_logout_uris(self.instance, uris)
+        except InvalidRedirectUri as error:
+            raise forms.ValidationError(str(error)) from None
+
     def clean_redirect_uris(self) -> list[str]:
         uris: object = self.cleaned_data["redirect_uris"]
         if self.instance.kind == Client.Kind.MACHINE:
@@ -257,6 +269,10 @@ class ClientAdmin(_ClientAdmin):
             super().save_model(request, obj, form, change)
             if "allows_members" in form.changed_data:
                 record_members_changed(
+                    obj, actor=request.user.get_username(), ip=client_ip(request)
+                )
+            if "post_logout_redirect_uris" in form.changed_data:
+                record_logout_uris_changed(
                     obj, actor=request.user.get_username(), ip=client_ip(request)
                 )
             if "webhook_url" in form.changed_data:
