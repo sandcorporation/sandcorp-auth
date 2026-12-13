@@ -169,15 +169,15 @@ def test_a_good_hint_ends_the_session_without_asking(
 
 
 def test_an_expired_hint_is_accepted(
-    logged_in_client: Client, owner: User, app: OAuthClient, frozen_clock: FrozenClock
+    person: User, client: Client, app: OAuthClient, frozen_clock: FrozenClock
 ) -> None:
-    hint = hint_for(owner, app)
+    hint = hint_for(person, app)
     frozen_clock.advance(settings.ACCESS_TOKEN_LIFETIME.total_seconds() + 60)
 
-    response = end_session(logged_in_client, id_token_hint=hint, client_id=app.client_id)
+    response = end_session(client, id_token_hint=hint, client_id=app.client_id)
 
     assert location(response) == "/login"
-    assert not signed_in(logged_in_client)
+    assert not signed_in(client)
 
 
 def test_the_hint_alone_names_the_app_when_client_id_is_left_out(
@@ -285,17 +285,28 @@ def test_no_hint_asks(person: User, client: Client, app: OAuthClient) -> None:
     assert not logouts()
 
 
-def test_someone_elses_hint_asks(
-    logged_in_client: Client, owner: User, app: OAuthClient, signing_key: SigningKey
+def test_someone_elses_hint_asks(person: User, client: Client, app: OAuthClient) -> None:
+    stranger = make_member("kakao", "4242424242")
+
+    response = end_session(client, id_token_hint=hint_for(stranger, app), client_id=app.client_id)
+
+    assert asks(response)
+    assert signed_in(client)
+
+
+def test_a_password_only_session_asks_for_someone_elses_hint(
+    logged_in_client: Client, app: OAuthClient
 ) -> None:
-    stranger = make_member()
+    logged_in_client.post("/logout")
+    logged_in_client.post("/login", {"username": OWNER_USERNAME, "password": OWNER_PASSWORD})
+    stranger = make_member("kakao", "4242424242")
 
     response = end_session(
         logged_in_client, id_token_hint=hint_for(stranger, app), client_id=app.client_id
     )
 
     assert asks(response)
-    assert signed_in(logged_in_client)
+    assert flow_keys_left(logged_in_client)
 
 
 def test_a_hint_for_another_app_is_not_used_and_neither_is_the_address(
