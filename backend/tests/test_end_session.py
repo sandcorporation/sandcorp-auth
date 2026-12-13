@@ -353,6 +353,49 @@ def test_the_confirm_post_needs_the_csrf_token(member: User, app: OAuthClient) -
     assert len(logouts()) == 1
 
 
+def _guarded_confirm(member: User, app: OAuthClient) -> tuple[Client, dict[str, str]]:
+    guarded = Client(enforce_csrf_checks=True)
+    guarded.force_login(member)
+    page = guarded.get(
+        "/end-session?" + urlencode({"client_id": app.client_id, "post_logout_redirect_uri": BACK})
+    )
+    assert asks(page)
+    assert page["Referrer-Policy"] == "strict-origin"
+    fields = {
+        "confirm": "1",
+        "client_id": app.client_id,
+        "post_logout_redirect_uri": BACK,
+        "csrfmiddlewaretoken": guarded.cookies["csrftoken"].value,
+    }
+    return guarded, fields
+
+
+def test_the_confirm_post_with_the_origin_a_browser_sends_under_the_page_policy_ends_the_session(
+    member: User, app: OAuthClient
+) -> None:
+    """Under `strict-origin` the browser sends the page's own origin with the form post."""
+    guarded, fields = _guarded_confirm(member, app)
+
+    done = guarded.post("/end-session", fields, headers={"Origin": "http://testserver"})
+
+    assert location(done) == BACK
+    assert not signed_in(guarded)
+    assert len(logouts()) == 1
+
+
+@pytest.mark.parametrize("origin", ["null", "https://evil.example", "http://testserver.evil.test"])
+def test_the_confirm_post_from_another_or_a_null_origin_is_refused_and_the_session_stays(
+    member: User, app: OAuthClient, origin: str
+) -> None:
+    guarded, fields = _guarded_confirm(member, app)
+
+    refused = guarded.post("/end-session", fields, headers={"Origin": origin})
+
+    assert refused.status_code == 403
+    assert signed_in(guarded)
+    assert logouts() == []
+
+
 @pytest.mark.parametrize(
     "address",
     [
@@ -429,7 +472,8 @@ def test_the_confirm_screen_keeps_the_hint_out_of_referers(
 ) -> None:
     response = end_session(member_client, client_id=app.client_id)
 
-    assert response["Referrer-Policy"] == "no-referrer"
+    # `no-referrer` makes the browser send `Origin: null` with the form; CSRF refuses that
+    assert response["Referrer-Policy"] == "strict-origin"
     assert "Content-Security-Policy" not in response  # a `form-action` would stop the redirect home
 
 

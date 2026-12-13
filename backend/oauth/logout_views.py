@@ -109,5 +109,7 @@ def _ask(request: HttpRequest, client: Client | None, params: dict[str, str]) ->
         "state": params["state"] if address else "",
     }
     response = render(request, "oauth/end_session.html", context)
-    response["Referrer-Policy"] = "no-referrer"  # the page's URL may carry the hint
+    # The page URL may carry the hint, so no Referer carries its query; `strict-origin` still sends
+    # `Origin` with the form (under `no-referrer` it is `null` and CSRF refuses the post).
+    response["Referrer-Policy"] = "strict-origin"
     return response

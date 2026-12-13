@@ -15,7 +15,7 @@
 5. 세션 쿠키가 SameSite=Lax라 다른 사이트에서 온 POST에는 실리지 않는다. 앱의 POST는 같은 값으로 303 GET으로 돌려 세션이 있는 브라우저가 같은 결과를 얻게 한다. 확인 화면의 POST(`confirm` 칸)만 CSRF로 지키고, 거기서도 `client_id`·돌아갈 주소를 처음부터 다시 검증한다(숨은 칸을 믿지 않는다).
 6. `post_logout_redirect_uri`는 그 클라이언트에 미리 등록한 값과 글자 그대로 같을 때만 쓰고 `state`를 붙여 돌려보낸다(이미 쿼리가 있으면 `&`로). 아니거나 꺼진 클라이언트면 로그인 화면에 머문다. 등록은 `manage.py clients logout-uris`와 admin 변경 화면(열 `Client.post_logout_redirect_uris`, 검증 규칙은 그 클라이언트의 `redirect_uris`와 같고 공백·제어 문자는 더 거른다). 동적 등록·CIMD로는 등록하지 않는다.
 7. 세션이 없으면 끝낼 것이 없으니 묻지 않는다: 등록된 주소면 바로 돌려보내고 아니면 로그인 화면이다. 감사 `logout`은 로그인한 세션을 끝냈을 때만 남기고 `client_id`를 담는다.
-8. `id_token_hint`는 개인정보가 든 토큰이다. 오류 수집(`core/observability.py`)은 이미 쿼리 값을 가리고, gunicorn 접근 로그는 요청줄·Referer 대신 메서드·경로만 남기게 바꿨다. 확인 화면은 `Referrer-Policy: no-referrer`·`no-store`다. 감사 기록에는 힌트를 넣지 않는다.
+8. `id_token_hint`는 개인정보가 든 토큰이다. 오류 수집(`core/observability.py`)은 이미 쿼리 값을 가리고, gunicorn 접근 로그는 요청줄·Referer 대신 메서드·경로만 남기게 바꿨다. 확인 화면은 `Referrer-Policy: strict-origin`·`no-store`다(Referer에 주소의 쿼리가 실리지 않고, `no-referrer`면 브라우저가 폼 POST에 `Origin: null`을 실어 CSRF가 거절하므로 쓰지 않는다). 감사 기록에는 힌트를 넣지 않는다.
 
 ## 결과
 
