@@ -59,6 +59,7 @@ REGISTER_PATH: Final = "/register"
 REVOKE_PATH: Final = "/revoke"
 JWKS_PATH: Final = "/.well-known/jwks.json"
 USERINFO_PATH: Final = "/userinfo"
+END_SESSION_PATH: Final = "/end-session"
 
 CLIENT_AUTH_METHODS: Final = ["none", "client_secret_basic", "client_secret_post"]
 
@@ -87,6 +88,7 @@ def authorization_server_metadata() -> dict[str, JSON]:
         "revocation_endpoint": site + REVOKE_PATH,
         "jwks_uri": site + JWKS_PATH,
         "userinfo_endpoint": site + USERINFO_PATH,
+        "end_session_endpoint": site + END_SESSION_PATH,
         "response_types_supported": ["code"],
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": [ALGORITHM],

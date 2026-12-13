@@ -35,7 +35,11 @@ class TotpEnrollmentMiddleware:
             add_login_notice(request, OWNER_ENROLLMENT_NOTICE)  # not a silent sign-out (#110)
         pending = pending_user(request)
         if pending is not None and not is_enrolled(pending):
-            allowed = {reverse("accounts:totp_setup"), reverse("accounts:logout")}
+            allowed = {
+                reverse("accounts:totp_setup"),
+                reverse("accounts:logout"),
+                reverse("end-session"),  # an app logging its user out (#225)
+            }
             if request.path not in allowed and not request.path.startswith(settings.STATIC_URL):
                 return redirect("accounts:totp_setup")
         return self.get_response(request)

@@ -419,8 +419,8 @@ def test_public_client_sending_a_secret_is_invalid_client(
     assert oauth_error(response, 401) == "invalid_client"
 
 
-@pytest.mark.parametrize("path", ["/end-session", "/oauth/logout", "/connect/endsession"])
-def test_there_is_no_end_session_endpoint(client: Client, path: str) -> None:
+@pytest.mark.parametrize("path", ["/oauth/logout", "/connect/endsession", "/logout-endpoint"])
+def test_there_is_no_other_end_session_endpoint(client: Client, path: str) -> None:
     assert client.get(path).status_code == 404
 
 

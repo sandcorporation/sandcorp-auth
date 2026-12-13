@@ -153,7 +153,8 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 | 클라이언트 시크릿 재발급 | `manage clients rotate-secret --client-id=<id>`(기밀·기계) 또는 admin 클라이언트 변경 화면 「시크릿 재발급」 | 옛 시크릿은 **즉시** 무효. 새 시크릿을 사이트 `.env`에 넣고 사이트를 다시 배포할 때까지 그 사이트 관리 화면 로그인이 실패한다 |
 | 기계 클라이언트 만들기(#76) | `manage clients create-machine --name <이름> --resource <리소스 URL> --scope "<스코프> [<스코프> …]"` (`--scope`는 여러 번 줘도 된다) | 사람 없이 `grant_type=client_credentials`로 토큰을 받는 서비스용(예: promptlab 스모크, 리소스 `https://promptlab.sandcorp.co.kr/api`). 리소스는 등록된 것, 스코프는 그 리소스의 것만(아니면 종료 코드 1). `client_id`·`client_secret`은 **한 번만** 출력(DB엔 해시). 토큰은 10분, refresh 없음, `sub=client:<client_id>`·`acct=machine`(`docs/resource-server-token-validation.md` 12절). 감사 `client.created`(kind=machine), 발급마다 `token.issued`. 재발급은 위 `rotate-secret`, 끄기는 admin 「비활성」 |
 | PC 프로그램(loopback) 공개 클라이언트 만들기(#102, ADR 0007) | `manage clients create-public --name <이름> --redirect-uri http://127.0.0.1:<포트>/<경로> [--redirect-uri …] [--login-info] [--allow-members]` | 한 PC에 깔려 loopback에서 도는 프로그램용. 시크릿 없음·PKCE S256·`token_endpoint_auth_method=none`. redirect는 `127.0.0.1`·`[::1]`의 http, 포트를 꼭 적고 **포트까지 정확히 일치**(`localhost`·https는 종료 코드 1). `--login-info`면 `openid`·`profile`·`email`을 받고(없으면 `invalid_scope`), 로그인마다 동의 화면이 뜬다. 표시는 만들 때만 정한다(admin 읽기 전용, DCR·CIMD에는 켤 수 없다). 기본은 대표만(`--allow-members`로 일반 사용자). 감사 `client.created`(kind=public, login_info). 끄기는 admin 「비활성」. 예: `manage clients create-public --name "내 프로그램" --redirect-uri http://127.0.0.1:8090/auth/callback --login-info` |
-| 클라이언트 목록 | `manage clients list` | `client_id  kind  registered_via  active|inactive  name  redirect_uris  members=on|off  webhook=…[  login_info=on]` (기계 클라이언트는 redirect_uris 자리에 `resource=<URL> scope=<스코프…>`) |
+| 앱 로그아웃 뒤 돌아갈 주소 등록(#225, ADR 0008) | `manage clients logout-uris --client-id=<id> --uri https://<앱>/<경로> [--uri …]`(주면 전부 바뀐다) / `--clear`(비움), 또는 admin 클라이언트 변경 화면 「로그아웃 후 돌아갈 URI」(JSON 목록) | 앱이 `post_logout_redirect_uri`로 보낼 값과 **글자 그대로**(끝 슬래시 포함) 같아야 한다. 기밀 클라이언트는 https만, 공개는 https 또는 loopback http. 등록 안 된 주소는 로그인 화면에서 끝난다. 감사 `client.logout_uris_changed`. 앱은 `end_session_endpoint`(discovery)로 `id_token_hint`(받아 둔 ID 토큰)·`client_id`·`post_logout_redirect_uri`·`state`를 GET/POST로 보낸다 |
+| 클라이언트 목록 | `manage clients list` | `client_id  kind  registered_via  active|inactive  name  redirect_uris  members=on|off  webhook=…[  login_info=on][  logout_uris=…]` (기계 클라이언트는 redirect_uris 자리에 `resource=<URL> scope=<스코프…>`) |
 | 일반 사용자 허용 켜기·끄기 | `manage clients members --client-id=<id> --allow` / `--deny`, 만들 때 `create-confidential … --allow-members`, 또는 admin 클라이언트 변경 화면 「일반 사용자 허용」 | 기본 꺼짐. 켜진 클라이언트만 일반 사용자(소셜 로그인 계정)에게 코드·토큰을 준다(ADR 0003). 감사 `client.members_changed`. 대표만 받는 기존 사이트(portfolio, 뉴스, metrics, oauth2-proxy)는 켜지 않는다 |
 | 스코프의 일반 사용자 허용 켜기·끄기(#47) | `manage scopes members --resource <url> --name <scope> --allow` / `--deny`, 또는 admin 리소스 변경 화면의 스코프 줄 「일반 사용자 허용」 | 기본 꺼짐. 켜진 스코프는 그 리소스를 요청한 일반 사용자도 받는다(리소스 기준 — 다른 리소스의 같은 이름은 상관없다). `admin`·`editor`는 켤 수 없다(종료 코드 1). 감사 `scope.members_changed`. Flow MCP: `manage scopes members --resource https://flow.sandcorp.co.kr/mcp --name flow.read --allow`, 같은 식으로 `--name flow.write` |
 | 스코프 목록 | `manage scopes list [--resource <url>]` | `리소스 URL  스코프  members=on|off`(탭 구분) |
@@ -187,7 +188,8 @@ admin → 감사 사건(`/<admin>/audit/auditevent/`). 읽기 전용(추가·수
 | `login.delayed` | 계정 백오프 대기 중 시도 |
 | `login.succeeded` | 로그인 성공 |
 | `login.totp_enrolled` | TOTP 처음 등록 |
-| `logout` | 로그아웃 |
+| `logout` | 로그아웃(앱에서 온 것이면 `client_id`가 있다, #225) |
+| `client.logout_uris_changed` | 로그아웃 뒤 돌아갈 주소 등록·변경·비움 |
 | `client.registered` | DCR(`POST /register`)로 공개 클라이언트 등록 |
 | `client.cimd_rejected` | CIMD 문서를 거부(가져오기 실패·규칙 위반) |
 | `client.created` | 기밀 클라이언트 생성(명령·admin) |
@@ -234,6 +236,7 @@ NPMplus 프록시 호스트:
 
 - **`X-Forwarded-Proto: https`가 와야 한다.** settings `SECURE_PROXY_SSL_HEADER`가 이 헤더로 요청을 https로 본다. 없으면 authlib가 OAuth 요청을 http라며 거부하고, HSTS 헤더가 안 붙고, Secure 쿠키를 쓰는 로그인이 깨진다.
 - **프록시가 `X-Forwarded-For` 맨 뒤에 자기가 본 호출자 IP를 덧붙여야 한다**(`TRUST_X_FORWARDED_FOR=1` = 프록시 한 단, 맨 오른쪽 값). 그보다 왼쪽 값은 호출자가 보낸 것이라 쓰지 않는다. 프록시를 한 단 더 두면 이 값을 그 수에 맞춘다. 요청 제한과 감사 로그 IP가 이 값이다. web 포트는 172.17.0.1에만 묶여 있어 바깥에서 이 헤더를 꾸며 직접 들어올 수 없다.
+- **프록시 접근 로그에 `/end-session`의 쿼리를 남기지 않는다**(#225). 앱이 GET으로 보내면 요청줄에 `id_token_hint`(개인정보가 든 ID 토큰)가 실린다. 앱 컨테이너의 gunicorn 접근 로그는 메서드·경로만 남기게 해 뒀지만(Dockerfile `--access-logformat`) NPMplus 쪽은 이 저장소 밖이다. 응답에 CSP `form-action`을 두지 않는 것도 같은 이유다: 로그아웃 확인 POST 뒤 앱 주소로 가는 리다이렉트를 브라우저가 막는다.
 - **`SECURE_SSL_REDIRECT`는 끈다.** TLS 종료와 http→https 리다이렉트는 NPMplus(Force SSL) 몫이다. 켜면 컨테이너 안 헬스 체크(compose healthcheck·`deploy.sh`가 `http://127.0.0.1:8000/api/health`를 부른다)가 301을 받아 배포가 실패한다.
 - 앱이 보내는 보안 헤더(DEBUG 아님): `Strict-Transport-Security: max-age=31536000`(https 요청에만, 서브도메인 미포함·preload 없음 — `sandcorp.co.kr`의 다른 서브도메인에 영향을 주지 않으려고), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`. 세션·CSRF 쿠키는 `Secure`, `SameSite=Lax`(사이트에서 `/authorize`로 넘어오는 최상위 이동에 세션 쿠키가 실려야 하므로 Strict가 아니다).
 - `python manage.py check --deploy`(운영 설정)는 의도한 경고 셋만 남긴다: `security.W005`(HSTS 서브도메인 미포함), `security.W008`(`SECURE_SSL_REDIRECT` 꺼짐 — NPMplus 몫), `security.W021`(HSTS preload 안 함).
@@ -339,7 +342,7 @@ docker exec sandcorp-auth-web-1 python manage.py dumpdata --natural-foreign --in
 
 ## 7. 알려진 제약
 
-- end-session(로그아웃 전파) 엔드포인트가 없다. 사이트 로그아웃은 사이트 세션만 끊는다. 이 서비스의 세션은 `/logout`(로그인 후 첫 화면 버튼)이나 만료(로그인 후 7일)로 끝난다. 비밀번호 변경·TOTP 재설정도 열린 세션을 끝낸다.
+- 다른 앱에 알리는 로그아웃(front/back-channel)은 없다. 앱이 `end_session_endpoint`(`/end-session`, ADR 0008)로 보내야 이 서비스의 세션도 끝난다. 그렇지 않으면 `/logout`(로그인 후 첫 화면 버튼)이나 만료(로그인 후 7일)로 끝난다. 비밀번호 변경·TOTP 재설정도 열린 세션을 끝낸다.
 - 계정은 대표 한 명뿐이다(`owner create`는 두 번 되지 않는다). OIDC 클레임은 `sub`·`name`·`preferred_username`·`email`·`email_verified`뿐이고 그룹·권한 클레임은 없다.
 - DCR은 IP당 10회/시간, 토큰 엔드포인트(`/token`·`/revoke`)는 IP당 60회/분, 로그인은 IP당 실패 5회/15분이면 15분 차단, 계정 실패는 최대 60초 백오프.
 - 액세스 토큰은 폐기할 수 없다(JWT, 10분 만료). 폐기는 리프레시 토큰·패밀리·동의 단위다.

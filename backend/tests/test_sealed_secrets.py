@@ -292,6 +292,7 @@ def test_the_data_migration_fails_without_keys_or_on_an_unreadable_value_with_co
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.usefixtures("schema_back_at_head")
 def test_the_drop_migrations_stop_at_a_row_that_has_no_sealed_value() -> None:
     """The Fernet columns hold the only copy of a secret that was never sealed — dropping them
     would lose it, so the migration that drops them stops instead."""
@@ -318,10 +319,10 @@ def test_the_drop_migrations_stop_at_a_row_that_has_no_sealed_value() -> None:
     finally:
         apps.get_model("oauth", "SigningKey").objects.all().delete()
         apps.get_model("accounts", "TotpDevice").objects.all().delete()
-        _migrate_to_head()
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.usefixtures("schema_back_at_head")
 def test_the_drop_migration_checks_the_webhook_secret_of_a_client_that_has_a_webhook() -> None:
     """A client with a URL and no sealed secret stops the migration; a client without a webhook
     (empty sealed column, the usual case) does not."""
@@ -339,8 +340,7 @@ def test_the_drop_migration_checks_the_webhook_secret_of_a_client_that_has_a_web
         MigrationExecutor(connection).migrate([("oauth", "0019_drop_secret_fernet_columns")])
         assert "webhook_secret_encrypted" not in _columns("oauth_client")
     finally:
-        _migrate_to_head()
-        Client.objects.filter(pk=hooked.pk).delete()
+        Client.objects.filter(pk=hooked.pk).update(webhook_url="")  # nothing may stop the way up
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
