@@ -25,6 +25,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from django.test import Client
 from django.utils import timezone
 from jwt.algorithms import RSAAlgorithm
@@ -664,6 +666,19 @@ def refresh(
     }
     form.update(overrides)
     return client.post("/token", {key: value for key, value in form.items() if value is not None})
+
+
+@pytest.fixture
+def schema_back_at_head(transactional_db: None) -> Iterator[None]:
+    """For a test that migrates the schema backwards: bring it to the newest migration again when
+    the test ends, pass or fail, before the database is emptied for the next test. The CPU budget
+    measures the test body only, so this clean-up does not count — and it does not grow the body
+    with every migration the project adds. A test that asserts what the way forward leaves behind
+    migrates forward itself, in its body. Rows that would stop a forward migration must be gone by
+    then (the test's own `finally`)."""
+    yield
+    executor = MigrationExecutor(connection)
+    executor.migrate(executor.loader.graph.leaf_nodes())
 
 
 # --- Per-test CPU budget (CLAUDE.md 「명령」 시험) ---

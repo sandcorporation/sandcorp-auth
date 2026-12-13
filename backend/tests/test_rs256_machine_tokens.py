@@ -362,6 +362,7 @@ def test_rs256_cannot_be_chosen_while_there_is_no_active_rs256_key(
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.usefixtures("schema_back_at_head")
 def test_algorithm_columns_migrate_back_and_forth_keeping_rows_and_other_tables() -> None:
     before = [("oauth", "0020_passkey_step_up")]
     try:
@@ -406,17 +407,14 @@ def test_algorithm_columns_migrate_back_and_forth_keeping_rows_and_other_tables(
             active=True,
         )
     # rolling back drops the RS256 keys (nothing before this release reads one), keeps the rest
-    try:
-        executor = MigrationExecutor(connection)
-        executor.migrate(before)
-        old_keys = executor.loader.project_state(before).apps.get_model("oauth", "SigningKey")
-        assert sorted(old_keys.objects.values_list("kid", flat=True)) == ["old-kid"]
-    finally:
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes())
+    executor = MigrationExecutor(connection)
+    executor.migrate(before)
+    old_keys = executor.loader.project_state(before).apps.get_model("oauth", "SigningKey")
+    assert sorted(old_keys.objects.values_list("kid", flat=True)) == ["old-kid"]
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.usefixtures("schema_back_at_head")
 def test_going_back_to_0020_after_a_rotation_leaves_one_active_eddsa_key(
     rsa_keygen: list[int], frozen_clock: FrozenClock
 ) -> None:
@@ -427,15 +425,11 @@ def test_going_back_to_0020_after_a_rotation_leaves_one_active_eddsa_key(
     frozen_clock.advance(60)
     newest = rotate_signing_key()
     before = [("oauth", "0020_passkey_step_up")]
-    try:
-        executor = MigrationExecutor(connection)
-        executor.migrate(before)
-        old_keys = executor.loader.project_state(before).apps.get_model("oauth", "SigningKey")
-        assert [key.kid for key in old_keys.objects.filter(active=True)] == [newest.kid]
-        assert old_keys.objects.count() == 2  # the retired EdDSA key stays
-    finally:
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes())
+    executor = MigrationExecutor(connection)
+    executor.migrate(before)
+    old_keys = executor.loader.project_state(before).apps.get_model("oauth", "SigningKey")
+    assert [key.kid for key in old_keys.objects.filter(active=True)] == [newest.kid]
+    assert old_keys.objects.count() == 2  # the retired EdDSA key stays
 
 
 def columns(table: str) -> set[str]:
