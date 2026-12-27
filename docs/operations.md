@@ -562,7 +562,7 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 - 소셜 로그인으로 들어온 대표 세션은 `sub`=대표(`farrar142`)로 **일반 사용자가 받을 수 있는 요청만** 받는다: 관리자가 등록한 클라이언트에서 일반 사용자가 받을 수 있고(사이트 리소스와 요청한 리소스가 열려 있음) 스코프가 그 리소스의 일반 사용자 스코프 안(스스로 등록한 AI 앱(#231)은 늘 step-up이다). 그런 코드·토큰에는 `amr: ["fed"]`가 실린다(사이트 규칙 `docs/resource-server-token-validation.md` T12·A4).
 - 관리 화면(`/<DJANGO_ADMIN_PATH>`), 대표 전용 클라이언트·스코프(`admin`·`editor`, 일반 사용자를 받지 않는 클라이언트의 `login` 등), 「내 계정」의 연결·해제는 **최근 비밀번호+TOTP**가 있어야 열린다. 소셜 세션이면 비밀번호+TOTP 화면(`/login?next=…`)으로 보낸 뒤 원래 곳으로 돌아온다.
 - 「최근」은 그 세션이 비밀번호+TOTP를 거친 뒤 `SESSION_AGE_SECONDS`(기본 7일) 안. 소셜 로그인은 이 표시를 지운다. 배포 직후에는 기존 세션에 표시가 없으므로 관리 화면에서 한 번 더 비밀번호+TOTP를 묻는다.
-- 소셜 세션 코드로 받은 리프레시 토큰은 갱신해도 `amr: ["fed"]`이고, 사이트 리소스 이음을 풀거나 리소스의 값을 내리면 `/token`에서 `invalid_grant`.
+- 소셜 세션 코드로 받은 리프레시 토큰은 갱신해도 `amr: ["fed"]`이고, 그 사이 일반 사용자를 받지 않는 사이트 리소스로 바꾸거나 리소스의 값을 내리면 `/token`에서 `invalid_grant`.
 
 
 ## 14. sandcorp-kit(공용 Django 키트, #163)
