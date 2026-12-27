@@ -6,9 +6,10 @@ an email. It has no usable password and is never staff. Its tokens carry the acc
 `acct=member` (the owner's tokens carry none, so they stay exactly as before), and it may hold
 only `MEMBER_SCOPES` (login and the login info scopes) plus the scopes the requested resource
 marked `Scope.members_allowed` (#47; `member_scopes`), never a resource's `admin` or `editor`.
-A client gets a code or a token for a member only where `client_accepts_members` says so: it
-is marked `allows_members`, or it registered itself and asks a resource set to
-`Resource.MemberAccess.ALL_APPS` for scopes that resource opened (#231).
+A client gets a code or a token for a member only where `client_accepts_members` says so
+(#236, spec #233): a client the administrator registered by its site resource
+(`Client.site_resource`) and the resource asked for, a self-registered one by the resource asked
+for (`Resource.member_access`).
 """
 
 from collections.abc import Callable
@@ -204,29 +205,19 @@ def self_registered_accepts(client: Client, scopes: list[str], resource: Resourc
     )
 
 
-def client_accepts_members(client: Client, scopes: list[str], resource: Resource) -> bool:
-    """Whether `client` takes a member for `scopes` of `resource`: it is marked
-    `allows_members`, or `self_registered_accepts` (#231). /authorize, /token, the token
-    generator and the login screen all ask here; what a member may hold at all is
-    `member_scopes`."""
-    return client.allows_members or self_registered_accepts(client, scopes, resource)
-
-
 _OPEN_TO_OUR_SITES: Final = (Resource.MemberAccess.OUR_SITES, Resource.MemberAccess.ALL_APPS)
 
 
-def client_accepts_members_by_resource(
-    client: Client, scopes: list[str], resource: Resource
-) -> bool:
-    """The decision of spec #233 (rows 1-5 of its rule table), to replace
-    `client_accepts_members` in deploy B (#236). No login calls it yet; only
-    `manage.py compare_member_rules` does.
+def client_accepts_members(client: Client, scopes: list[str], resource: Resource) -> bool:
+    """Whether `client` takes a member for `scopes` of `resource`: the decision every login
+    uses (rows 1-5 of the rule table of spec #233). /authorize, /token, the token generator and
+    the login screen all ask here; what a member may hold at all is `member_scopes`.
 
     A client the administrator registered takes a member when its site resource
     (`Client.site_resource`) is linked and open (「우리 사이트만」 or more) and so is the resource
     asked for; the login info resource, asked for by name or not at all, is not asked whether it
     is open. A self-registered client is `self_registered_accepts`; a machine client takes
-    nobody. `allows_members` is not read."""
+    nobody."""
     if client.kind == Client.Kind.MACHINE:
         return False
     if client.registered_via != Client.Via.ADMIN:
@@ -235,6 +226,13 @@ def client_accepts_members_by_resource(
     if site is None or site.member_access not in _OPEN_TO_OUR_SITES:
         return False
     return resource.url == USERINFO_RESOURCE or resource.member_access in _OPEN_TO_OUR_SITES
+
+
+def client_accepts_members_by_mark(client: Client, scopes: list[str], resource: Resource) -> bool:
+    """Not a login's decision: what logins decided before #236, by the client's
+    `allows_members` mark. Only `manage.py compare_member_rules` calls it, to show what a
+    change of settings or a return to the previous release would do."""
+    return client.allows_members or self_registered_accepts(client, scopes, resource)
 
 
 type MemberDecision = Callable[[Client, list[str], Resource], bool]
@@ -269,8 +267,17 @@ def check_member_grant(user: User, client: Client, scopes: list[str], resource: 
         raise MemberTermsPending(user.username)
 
 
+# Said wherever the old mark is set or shown.
+ALLOWS_MEMBERS_NOTICE: Final = (
+    "「일반 사용자 허용」(allows_members)은 로그인에 효과가 없습니다. 일반 사용자를 받으려면 "
+    "`clients site-resource`로 사이트 리소스에 잇고, `resources member-access`로 리소스의 "
+    "「일반 사용자 허용」을 정하세요."
+)
+
+
 def set_allows_members(client: Client, allowed: bool, *, actor: str, ip: str = "") -> None:
-    """Turn the client's "allows members" mark on or off, with an audit record."""
+    """Turn the client's old "allows members" mark on or off, with an audit record. No login
+    reads it (#236); the previous release does."""
     Client.objects.filter(pk=client.pk).update(allows_members=allowed)
     client.allows_members = allowed
     record_members_changed(client, actor=actor, ip=ip)

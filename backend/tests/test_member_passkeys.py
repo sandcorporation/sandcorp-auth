@@ -23,6 +23,7 @@ from tests.conftest import (
     make_member,
     obtain_authorization_code,
     refresh,
+    stop_taking_members,
     use_https,
 )
 from tests.fake_authenticator import FakeAuthenticator
@@ -250,7 +251,7 @@ def test_an_app_that_does_not_take_members_still_refuses_the_member(
     fake_authenticator: FakeAuthenticator,
 ) -> None:
     """Like a member signed in by social: the sign-in works, the app's `/authorize` says no."""
-    OAuthClient.objects.filter(pk=members_app.pk).update(allows_members=False)
+    stop_taking_members(members_app)
     url = "/authorize?" + authorize_query(members_app, scope="login")
     browser, done = sign_in_member(fake_authenticator, url)
     assert done.status_code == 200

@@ -36,6 +36,8 @@ from tests.conftest import (
     exchange_code,
     make_member,
     obtain_authorization_code,
+    stop_taking_members,
+    take_members,
 )
 from tests.test_oidc import unverified
 
@@ -50,9 +52,7 @@ NEW_GOOGLE_SUB = "117000000000000000001"
 
 @pytest.fixture
 def members_app(dcr_client: OAuthClient, signing_key: SigningKey) -> OAuthClient:
-    OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
-    dcr_client.refresh_from_db()
-    return dcr_client
+    return take_members(dcr_client)
 
 
 @pytest.fixture
@@ -580,7 +580,7 @@ def test_social_buttons_show_for_a_client_that_allows_members(
     assert 'data-provider="github"' in page
     assert 'name="password"' in page  # the owner's login stays
 
-    OAuthClient.objects.filter(pk=members_app.pk).update(allows_members=False)
+    stop_taking_members(members_app)
     page = client.get("/login?" + urlencode({"next": next_url})).content.decode()
     assert "data-provider" not in page
     assert 'name="password"' in page
@@ -591,7 +591,7 @@ def test_social_buttons_show_for_a_client_that_allows_members(
 def test_the_start_route_refuses_a_client_that_does_not_allow_members(
     client: Client, fake_providers: FakeProviders, members_app: OAuthClient, next_url: str
 ) -> None:
-    OAuthClient.objects.filter(pk=members_app.pk).update(allows_members=False)
+    stop_taking_members(members_app)
     response = client.get("/login/google?" + urlencode({"next": next_url}))
     assert response.status_code == 302
     assert response["Location"].startswith("/login?")

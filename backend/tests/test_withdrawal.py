@@ -33,6 +33,7 @@ from tests.conftest import (
     make_member,
     obtain_authorization_code,
     refresh,
+    take_members,
 )
 from tests.test_members import members_proxy as members_proxy  # noqa: F401  (fixture)
 from tests.test_members import oidc_tokens
@@ -68,9 +69,7 @@ def documented_verifier() -> tuple[Verifier, type[Exception]]:
 
 @pytest.fixture
 def members_app(dcr_client: OAuthClient, signing_key: SigningKey) -> OAuthClient:
-    OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
-    dcr_client.refresh_from_db()
-    return dcr_client
+    return take_members(dcr_client)
 
 
 @pytest.fixture

@@ -117,11 +117,11 @@ class Resource(models.Model):
         db_default=MemberAccess.CLOSED,
         help_text=(
             "닫힘: 일반 사용자에게 열지 않습니다. "
-            "우리 사이트만: 관리자가 등록한 클라이언트에게만 엽니다(아직 효과가 없습니다). "
+            "우리 사이트만: 관리자가 등록한 클라이언트에게만 엽니다. "
             "모든 AI 앱까지: 스스로 등록한 AI 앱도 연 스코프를 받습니다. "
-            "관리자가 등록한 클라이언트는 이 값과 상관없이 "
-            "클라이언트의 「일반 사용자 허용」을 "
-            "따릅니다."
+            "관리자가 등록한 클라이언트는 사이트 리소스가 이어져 있고 그 값이 「우리 사이트만」 "
+            "이상이어야 일반 사용자를 받으며, 다른 리소스를 요청하면 그 리소스의 값도 같아야 "
+            "합니다. 값을 내리면 다음 갱신부터 끊깁니다."
         ),
     )
 
@@ -208,21 +208,21 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
     registered_via = models.CharField(max_length=8, choices=Via.choices)
     created_at = models.DateTimeField()
     active = models.BooleanField(default=True)
-    # "Allows members" (ADR 0003): a member's session may get a code or a token here. Off, it
-    # still may when this is a public client registered by DCR or CIMD asking only for scopes
-    # that a resource set to all AI apps opened (#231, `services.members.client_accepts_members`).
+    # The old "allows members" mark (ADR 0003). No login reads it since #236 (spec #233): only
+    # `manage.py compare_member_rules` does, and the previous release, which is why the value and
+    # the ways to set it stay until deploy C.
     allows_members = models.BooleanField(
-        "일반 사용자 허용",
+        "옛 일반 사용자 허용(효과 없음)",
         default=False,
         # db_default: the release that drops the field from the model inserts without it (#233).
         db_default=False,
-        help_text="켜면 대표 말고 일반 사용자(소셜 로그인 계정)도 이 클라이언트로 로그인한다. "
-        "일반 사용자는 login·openid·profile·email 스코프만 받는다.",
+        help_text="로그인에 효과가 없습니다. 일반 사용자를 받으려면 「사이트 리소스」에 잇고 "
+        "그 리소스의 「일반 사용자 허용」을 정하세요.",
     )
     # 「사이트 리소스」 (#235, spec #233): the resource of the site this client logs people into.
-    # Only for a client the administrator made for people (`services.site_resources`). No login
-    # reads it yet: only `manage.py compare_member_rules` does. Nullable: the release before
-    # this one inserts clients without it.
+    # Only for a client the administrator made for people (`services.site_resources`). Without
+    # it such a client takes no member (`services.members.client_accepts_members`). Nullable:
+    # the release before the column inserts clients without it.
     site_resource = models.ForeignKey(
         Resource,
         on_delete=models.PROTECT,
@@ -231,10 +231,12 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
         related_name="site_clients",
         verbose_name="사이트 리소스",
         help_text=(
-            "일반 사용자를 받는 사이트의 로그인 클라이언트만 그 사이트의 리소스에 잇는다. "
-            "대표만 쓰는 클라이언트는 잇지 않고 비워 둔다. 이어 두면 그 리소스의 "
-            "「일반 사용자 허용」을 올릴 때(AI 앱과 함께 쓰는 리소스 등) 이 클라이언트도 함께 "
-            "열린다. 아직 로그인 판정에는 쓰지 않는다."
+            "이 클라이언트가 사람을 로그인시키는 사이트의 리소스. "
+            "대표만 쓰는 사이트의 클라이언트는 AI 앱과 함께 쓰는 리소스에 잇지 않는다. "
+            "사이트용 리소스를 따로 만들어 닫힘으로 두고 거기에 잇는다"
+            "(함께 쓰는 리소스에 이으면 그 리소스를 일반 사용자에게 열 때 "
+            "이 사이트의 로그인도 함께 열린다). "
+            "비워 두면 일반 사용자를 받지 않는다."
         ),
     )
     # "패스키로 step-up 대신" (#212, spec #210): the owner's passkey session stands in for

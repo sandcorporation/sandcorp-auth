@@ -1,5 +1,6 @@
-"""The new member decision by resource and site resource (#235, spec #233), which no login uses
-yet, and `manage.py compare_member_rules`, which puts it beside the one they do use.
+"""The member decision by resource and site resource (#235, spec #233) that logins use (#236,
+`tests/test_member_login.py` looks at it through them), and `manage.py compare_member_rules`,
+which puts the old decision beside it.
 
 `row_<n>` in a test name is the row of the spec's rule table.
 """
@@ -12,33 +13,20 @@ import pytest
 from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.db import connection
-from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
-from oauth.models import Consent, Resource, Scope, SigningKey
+from oauth.models import Consent, Resource, Scope
 from services import member_compare, members, step_up
-from services.confidential_clients import create_confidential_client, rotate_client_secret
+from services.confidential_clients import create_confidential_client
 from services.machine_clients import create_machine_client
-from services.members import client_accepts_members_by_resource
+from services.members import client_accepts_members
 from services.oidc import LOGIN_INFO_SCOPES, USERINFO_RESOURCE
 from services.public_clients import create_public_client
 from services.scope_request import ScopeRequestRefused, check_scope_request
-from services.step_up import member_level_by_resource
-from tests.conftest import (
-    FakeProviders,
-    exchange_code,
-    obtain_authorization_code,
-    refresh,
-    use_https,
-)
-from tests.test_member_access import authorize_url, generate
-from tests.test_members import redirect_error
-from tests.test_oidc import unverified
-from tests.test_owner_social import OWNER_KAKAO_ID, link_owner_kakao
-from tests.test_social_login import kakao_login, kakao_user
+from services.step_up import member_level
 
 pytestmark = pytest.mark.django_db
 
@@ -111,13 +99,13 @@ def internal() -> Resource:
 @pytest.mark.parametrize("access", OPEN)
 def test_row_1_internal_resource_with_an_open_site_resource(kind: str, access: str) -> None:
     app = a_client(kind, site=a_resource(SHOP, access))
-    assert client_accepts_members_by_resource(app, ["openid"], internal())
+    assert client_accepts_members(app, ["openid"], internal())
 
 
 @pytest.mark.parametrize("kind", ADMIN_MADE)
 def test_row_1_a_closed_site_resource_refuses(kind: str) -> None:
     app = a_client(kind, site=a_resource(SHOP, CLOSED), allows_members=True)
-    assert not client_accepts_members_by_resource(app, ["openid"], internal())
+    assert not client_accepts_members(app, ["openid"], internal())
 
 
 def test_row_1_the_internal_resource_value_does_not_decide() -> None:
@@ -125,8 +113,8 @@ def test_row_1_the_internal_resource_value_does_not_decide() -> None:
     second."""
     shop = a_client("confidential", site=a_resource(SHOP, OUR_SITES))
     owner_only = a_client("confidential")
-    assert client_accepts_members_by_resource(shop, ["openid"], internal())
-    assert not client_accepts_members_by_resource(owner_only, ["openid"], internal())
+    assert client_accepts_members(shop, ["openid"], internal())
+    assert not client_accepts_members(owner_only, ["openid"], internal())
 
 
 @pytest.mark.parametrize("kind", ADMIN_MADE)
@@ -145,13 +133,13 @@ def test_row_2_both_the_site_resource_and_the_asked_one_must_open(
 ) -> None:
     app = a_client(kind, site=a_resource(SHOP, site_access))
     notes = a_resource(NOTES, asked_access)
-    assert client_accepts_members_by_resource(app, ["login"], notes) is accepted
+    assert client_accepts_members(app, ["login"], notes) is accepted
 
 
 def test_row_2_the_site_resource_asked_for_itself() -> None:
     shop = a_resource(SHOP, OUR_SITES)
     app = a_client("confidential", site=shop)
-    assert client_accepts_members_by_resource(app, ["login"], shop)
+    assert client_accepts_members(app, ["login"], shop)
 
 
 @pytest.mark.parametrize("kind", ADMIN_MADE)
@@ -159,7 +147,7 @@ def test_row_3_no_site_resource_is_closed_whatever_else_is_set(kind: str) -> Non
     app = a_client(kind, allows_members=True)
     notes = a_resource(NOTES, ALL_APPS)
     for resource in (notes, internal()):
-        assert not client_accepts_members_by_resource(app, ["read"], resource)
+        assert not client_accepts_members(app, ["read"], resource)
 
 
 @pytest.mark.parametrize("kind", SELF_REGISTERED)
@@ -179,13 +167,13 @@ def test_row_4_a_self_registered_client(
 ) -> None:
     app = a_client(kind, allows_members=True)  # the old mark does not decide
     notes = a_resource(NOTES, access)
-    assert client_accepts_members_by_resource(app, scopes, notes) is accepted
+    assert client_accepts_members(app, scopes, notes) is accepted
 
 
 def test_row_5_a_machine_client_gets_nothing() -> None:
     shop = a_resource(SHOP, ALL_APPS)
     app = a_client("machine", allows_members=True)
-    assert not client_accepts_members_by_resource(app, ["read"], shop)
+    assert not client_accepts_members(app, ["read"], shop)
 
 
 @pytest.mark.parametrize("kind", [*ADMIN_MADE, *SELF_REGISTERED])
@@ -210,12 +198,12 @@ def test_row_7_a_weak_owner_session_gets_what_a_member_could(
 ) -> None:
     app = a_client(kind, site=a_resource(SHOP, site_access))
     notes = a_resource(NOTES, asked_access)
-    assert member_level_by_resource(app, scopes, notes) is accepted
+    assert member_level(app, scopes, notes) is accepted
 
 
 def test_row_7_without_a_site_resource_the_owner_steps_up() -> None:
     app = a_client("confidential", allows_members=True)
-    assert not member_level_by_resource(app, ["login"], a_resource(NOTES, ALL_APPS))
+    assert not member_level(app, ["login"], a_resource(NOTES, ALL_APPS))
 
 
 @pytest.mark.parametrize("kind", SELF_REGISTERED)
@@ -223,60 +211,7 @@ def test_row_8_a_weak_owner_session_always_steps_up_for_a_self_registered_client
     kind: str,
 ) -> None:
     app = a_client(kind, allows_members=True)
-    assert not member_level_by_resource(app, ["read"], a_resource(NOTES, ALL_APPS))
-
-
-# --- every login still uses the old decision ----------------------------------------------------
-
-
-def test_logins_still_follow_allows_members(
-    member_client: Client, member: User, signing_key: SigningKey
-) -> None:
-    """Old: yes (the mark). New: no (no site resource, a closed resource)."""
-    notes = a_resource(NOTES, CLOSED)
-    app = a_client("confidential", allows_members=True)
-    secret = rotate_client_secret(app, actor="test")
-    assert not client_accepts_members_by_resource(app, ["login"], notes)
-
-    code, verifier = obtain_authorization_code(member_client, app, resource=NOTES, scope="login")
-    exchanged = exchange_code(member_client, app, code, verifier, client_secret=secret)
-    assert exchanged.status_code == 200, exchanged.content
-    refreshed = refresh(member_client, app, exchanged.json()["refresh_token"], client_secret=secret)
-    assert refreshed.status_code == 200, refreshed.content
-    assert unverified(generate(app, member, "login", notes))["acct"] == "member"
-
-
-def test_logins_still_ignore_the_site_resource(
-    client: Client, member: User, signing_key: SigningKey
-) -> None:
-    """Old: no (the mark is off). New: yes. Neither /authorize, the generator nor the login
-    screen listens to the new one."""
-    shop = a_resource(SHOP, ALL_APPS)
-    app = a_client("confidential", site=shop)
-    assert client_accepts_members_by_resource(app, ["read"], shop)
-    url = authorize_url(app, scope="read", resource=SHOP)
-    use_https(client)
-    assert "data-provider" not in client.get("/login", {"next": url}).content.decode()
-    client.force_login(member)
-    assert redirect_error(client.get(url)) == "access_denied"
-    with pytest.raises(RuntimeError):
-        generate(app, member, "read", shop)
-
-
-def test_owner_social_login_still_follows_allows_members(
-    logged_in_client: Client,
-    owner: User,
-    signing_key: SigningKey,
-    fake_providers: FakeProviders,
-) -> None:
-    a_resource(NOTES, CLOSED)
-    app = a_client("confidential", allows_members=True)
-    link_owner_kakao(owner)
-    logged_in_client.post("/logout")
-    use_https(logged_in_client)
-    url = authorize_url(app, scope="login", resource=NOTES)
-    kakao_login(logged_in_client, fake_providers, url, kakao_user(OWNER_KAKAO_ID))
-    assert logged_in_client.get(url).status_code == 200  # the consent screen, not step-up
+    assert not member_level(app, ["read"], a_resource(NOTES, ALL_APPS))
 
 
 # --- the comparison -----------------------------------------------------------------------------
@@ -466,10 +401,10 @@ def test_compare_query_count_does_not_grow_with_rows(member: User) -> None:
 @pytest.mark.parametrize(
     ("module", "name"),
     [
+        (members, "client_accepts_members_by_mark"),
         (members, "client_accepts_members"),
-        (members, "client_accepts_members_by_resource"),
+        (step_up, "member_level_by_mark"),
         (step_up, "member_level"),
-        (step_up, "member_level_by_resource"),
     ],
 )
 def test_a_broken_rule_shows_in_the_comparison(

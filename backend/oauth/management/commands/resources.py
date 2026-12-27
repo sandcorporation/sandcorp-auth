@@ -38,7 +38,7 @@ class Command(BaseCommand):
             required=True,
             help=(
                 "closed=닫힘(기본) | "
-                "our_sites=우리 사이트만(관리자가 등록한 클라이언트에게만. 아직 효과 없음) | "
+                "our_sites=우리 사이트만(사이트 리소스를 이은, 관리자가 등록한 클라이언트에게만) | "
                 "all_apps=모든 AI 앱까지(스스로 등록한 AI 앱도 연 스코프를 받음)"
             ),
         )

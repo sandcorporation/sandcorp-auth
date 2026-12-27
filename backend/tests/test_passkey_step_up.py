@@ -17,9 +17,11 @@ from services.confidential_clients import create_confidential_client
 from tests.conftest import (
     OWNER_PASSWORD,
     OWNER_USERNAME,
+    PORTFOLIO,
     FrozenClock,
     exchange_code,
     obtain_authorization_code,
+    open_to_self_registered,
     refresh,
     totp_code,
     use_https,
@@ -168,6 +170,18 @@ def test_a_member_level_grant_from_a_passkey_session_where_the_switch_is_off_is_
     response = exchange_code(passkey_owner, members_app, code, verifier)
     assert response.status_code == 200, response.content
     assert unverified(response.json()["access_token"])["amr"] == ["fed"]
+
+
+def test_row_8_a_passkey_session_where_the_switch_is_off_steps_up_for_a_self_registered_app(
+    passkey_owner: Client, dcr_client: OAuthClient
+) -> None:
+    open_to_self_registered(PORTFOLIO, "login")
+    switch(dcr_client, False)
+    url = member_level_url(dcr_client)
+    response = passkey_owner.get(url)
+    assert response.status_code == 302
+    assert response["Location"] == "/login?" + urlencode({"next": url})
+    assert not AuthorizationCode.objects.exists()
 
 
 def test_the_admin_and_the_account_page_open_with_a_passkey_whatever_the_switches(

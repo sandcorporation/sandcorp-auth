@@ -153,9 +153,10 @@ def member_authorization(user: User, client: Client, scopes: list[str], resource
 
 
 def member_token(user: User, client: Client, scopes: list[str], resource: Resource) -> None:
-    """/token for a member: the same rules again (the client's mark may have been turned off,
-    a scope closed or the resource's `member_access` lowered since the code or the refresh token
-    was issued, the terms may have a new version); any refusal is `invalid_grant`."""
+    """/token for a member: the same rules again (since the code or the refresh token was issued
+    the client may have been unlinked from its site resource, a resource's `member_access`
+    lowered or a scope closed, and the terms may have a new version); any refusal is
+    `invalid_grant`."""
     try:
         check_member_grant(user, client, scopes, resource)
     except MemberInactive, MemberClientRefused, MemberScopeRefused, MemberTermsPending:
@@ -164,8 +165,7 @@ def member_token(user: User, client: Client, scopes: list[str], resource: Resour
 
 def social_token(via_social: bool, client: Client, scopes: list[str], resource: Resource) -> None:
     """/token for a code or refresh token from the owner's social login session (#100): still
-    only a member-level grant (the client's mark may have been turned off since); else
-    `invalid_grant`."""
+    only a member-level grant (the settings may have changed since); else `invalid_grant`."""
     if via_social and not member_level(client, scopes, resource):
         raise InvalidGrantError("This grant needs a password + TOTP sign-in.")
 

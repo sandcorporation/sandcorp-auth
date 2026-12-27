@@ -53,6 +53,7 @@ from services.members import (
     create_member,
     is_member,
 )
+from services.scope_request import asked_resources
 from services.social_providers import (
     AuthorizationRequest,
     SocialLoginFailed,
@@ -382,21 +383,25 @@ def members_may_sign_in(app: Client | None, next_url: str | None) -> bool:
     """`social_login_allowed` for the `authorize_client` of `next_url`, already looked up."""
     if app is None:
         return False
-    if app.allows_members:
-        return True
     asked = _asked_grant(next_url)
     return asked is not None and client_accepts_members(app, *asked)
 
 
 def _asked_grant(next_url: str | None) -> tuple[list[str], Resource] | None:
-    """The scopes and the resource of the `/authorize` request `next_url`; None when either is
-    missing, repeated or unknown. Only the login screen reads this: /authorize decides."""
+    """The scopes and the resource of the `/authorize` request `next_url`, the resource read as
+    `/authorize` reads it (`asked_resources`: none with `openid` is the login info resource);
+    None when either is missing, repeated or unknown. Only the login screen reads this:
+    /authorize decides."""
     params = parse_qs(urlsplit(next_url or "").query, keep_blank_values=True)
-    scopes, resources = params.get("scope", []), params.get("resource", [])
-    if len(scopes) != 1 or len(resources) != 1:
+    scope = params.get("scope", [])
+    if len(scope) != 1:
+        return None
+    scopes = scope[0].split()
+    resources = asked_resources(params.get("resource", []), scopes)
+    if len(resources) != 1:
         return None
     resource = Resource.objects.filter(url=resources[0]).first()
-    return None if resource is None else (scopes[0].split(), resource)
+    return None if resource is None else (scopes, resource)
 
 
 def account_login_next(next_url: str | None) -> str | None:

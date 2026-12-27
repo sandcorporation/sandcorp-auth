@@ -196,8 +196,8 @@ def test_command_help_says_why_an_owner_only_client_is_not_linked(
     with pytest.raises(SystemExit):
         call_command("clients", action, "--help")
     text = re.sub(r"\s+", "", capsys.readouterr().out)
-    assert "대표만쓰는클라이언트는잇지않" in text
-    assert "함께열" in text
+    assert "AI앱과함께쓰는리소스에잇지않는다" in text
+    assert "사이트용리소스를따로만들어닫힘으로두고거기에잇는다" in text
 
 
 def test_a_linked_resource_cannot_be_deleted(shop: Resource) -> None:
@@ -233,7 +233,8 @@ def test_admin_links_shows_and_unlinks_with_audit(logged_in_client: Client, shop
     app = confidential()
     page = logged_in_client.get(change_url(app)).content.decode()
     assert 'name="site_resource"' in page
-    assert "대표만 쓰는 클라이언트는 잇지 않" in page and "함께 열" in page
+    assert "AI 앱과 함께 쓰는 리소스에 잇지 않는다" in page
+    assert "사이트용 리소스를 따로 만들어 닫힘으로 두고 거기에 잇는다" in page
     select = page.split('name="site_resource"')[1].split("</select>")[0]
     assert SHOP in select
     assert USERINFO_RESOURCE not in select  # the internal resource is not offered
