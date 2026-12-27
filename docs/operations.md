@@ -154,9 +154,11 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 | 기계 클라이언트 만들기(#76) | `manage clients create-machine --name <이름> --resource <리소스 URL> --scope "<스코프> [<스코프> …]"` (`--scope`는 여러 번 줘도 된다) | 사람 없이 `grant_type=client_credentials`로 토큰을 받는 서비스용(예: promptlab 스모크, 리소스 `https://promptlab.sandcorp.co.kr/api`). 리소스는 등록된 것, 스코프는 그 리소스의 것만(아니면 종료 코드 1). `client_id`·`client_secret`은 **한 번만** 출력(DB엔 해시). 토큰은 10분, refresh 없음, `sub=client:<client_id>`·`acct=machine`(`docs/resource-server-token-validation.md` 12절). 감사 `client.created`(kind=machine), 발급마다 `token.issued`. 재발급은 위 `rotate-secret`, 끄기는 admin 「비활성」 |
 | PC 프로그램(loopback) 공개 클라이언트 만들기(#102, ADR 0007) | `manage clients create-public --name <이름> --redirect-uri http://127.0.0.1:<포트>/<경로> [--redirect-uri …] [--login-info] [--allow-members]` | 한 PC에 깔려 loopback에서 도는 프로그램용. 시크릿 없음·PKCE S256·`token_endpoint_auth_method=none`. redirect는 `127.0.0.1`·`[::1]`의 http, 포트를 꼭 적고 **포트까지 정확히 일치**(`localhost`·https는 종료 코드 1). `--login-info`면 `openid`·`profile`·`email`을 받고(없으면 `invalid_scope`), 로그인마다 동의 화면이 뜬다. 표시는 만들 때만 정한다(admin 읽기 전용, DCR·CIMD에는 켤 수 없다). 기본은 대표만(`--allow-members`로 일반 사용자). 감사 `client.created`(kind=public, login_info). 끄기는 admin 「비활성」. 예: `manage clients create-public --name "내 프로그램" --redirect-uri http://127.0.0.1:8090/auth/callback --login-info` |
 | 앱 로그아웃 뒤 돌아갈 주소 등록(#225, ADR 0008) | `manage clients logout-uris --client-id=<id> --uri https://<앱>/<경로> [--uri …]`(주면 전부 바뀐다) / `--clear`(비움), 또는 admin 클라이언트 변경 화면 「로그아웃 후 돌아갈 URI」(JSON 목록) | 앱이 `post_logout_redirect_uri`로 보낼 값과 **글자 그대로**(끝 슬래시 포함) 같아야 한다. 기밀 클라이언트는 https만, 공개는 https 또는 loopback http. 등록 안 된 주소는 로그인 화면에서 끝난다. 감사 `client.logout_uris_changed`. 앱은 `end_session_endpoint`(discovery)로 `id_token_hint`(받아 둔 ID 토큰)·`client_id`·`post_logout_redirect_uri`·`state`를 GET/POST로 보낸다 |
-| 클라이언트 목록 | `manage clients list` | `client_id  kind  registered_via  active|inactive  name  redirect_uris  members=on|off  webhook=…[  login_info=on][  logout_uris=…]` (기계 클라이언트는 redirect_uris 자리에 `resource=<URL> scope=<스코프…>`) |
+| 클라이언트 목록 | `manage clients list` | `client_id  kind  registered_via  active|inactive  name  redirect_uris  members=on|off  webhook=…[  login_info=on][  site_resource=<URL>][  logout_uris=…]` (기계 클라이언트는 redirect_uris 자리에 `resource=<URL> scope=<스코프…>`) |
 | 일반 사용자 허용 켜기·끄기 | `manage clients members --client-id=<id> --allow` / `--deny`, 만들 때 `create-confidential … --allow-members`, 또는 admin 클라이언트 변경 화면 「일반 사용자 허용」 | 기본 꺼짐. 켜진 클라이언트는 일반 사용자(소셜 로그인 계정)에게 코드·토큰을 준다(ADR 0003). 꺼져 있어도 DCR·CIMD로 스스로 등록한 공개 클라이언트가 「모든 AI 앱까지」인 리소스에 그 리소스가 연 스코프만(하나 이상) 요청하면 준다(#231, 아래 「리소스의 일반 사용자 허용」) — `--deny`로는 막히지 않는다. 감사 `client.members_changed`. 대표만 받는 기존 사이트(portfolio, 뉴스, metrics, oauth2-proxy)는 켜지 않는다 |
 | 리소스의 일반 사용자 허용 켜기·보기·내리기(#231) | 켜기 `manage resources member-access --resource <url> --access all_apps`, 보기 `manage resources list`, 내리기 `manage resources member-access --resource <url> --access closed`, 또는 admin 리소스 변경 화면 「일반 사용자 허용」 | 값: `closed` 닫힘(기본) — 일반 사용자에게 열지 않음, `our_sites` 우리 사이트만 — 관리자가 등록한 클라이언트로만(아직 효과 없음), `all_apps` 모든 AI 앱까지 — 스스로 등록한 AI 앱(DCR·CIMD)도 연 스코프를 받음. 관리자가 등록한 클라이언트는 지금은 값과 상관없이 클라이언트의 「일반 사용자 허용」을 따른다. 내리면 그 값으로 이어진 연결은 다음 갱신부터 `invalid_grant`. 로그인 정보용 내부 리소스는 열 수 없다(종료 코드 1). `list`는 `리소스 URL  기계 토큰 알고리즘  값`(탭 구분). 감사 `resource.member_access_changed`(새 값·옛 값) |
+| 클라이언트를 사이트 리소스에 잇기·풀기·보기(#235) | 잇기 `manage clients site-resource --client-id=<id> --resource <리소스 URL>`, 풀기 `manage clients site-resource --client-id=<id> --clear`, 보기 `manage clients list`(`site_resource=<URL>`), 만들 때 `create-confidential … --site-resource <URL>`·`create-public … --site-resource <URL>`, 또는 admin 클라이언트 변경 화면 「사이트 리소스」 | 사이트 리소스는 그 클라이언트가 사람을 로그인시키는 사이트의 리소스다. **아직 로그인 판정에는 쓰지 않는다** — 아래 견주기만 읽는다. 관리자가 등록한 기밀·공개 클라이언트에만 하나를 잇는다(기계·DCR·CIMD 클라이언트와 로그인 정보용 내부 리소스는 거절, 종료 코드 1). 이어진 리소스는 지울 수 없다. 어느 클라이언트를 어디에 이을지는 운영자가 정해 하나씩 넣는다. **대표만 쓰는 클라이언트는 잇지 않는다**: 이어 두면 그 리소스의 「일반 사용자 허용」을 올릴 때 함께 열린다(AI 앱과 사이트의 관리 화면이 한 리소스를 함께 쓰는 경우). 감사 `client.site_resource_changed`(새 값·옛 값, 바뀔 때만) |
+| 일반 사용자 허용의 옛 판정과 새 판정 견주기(#235) | `manage compare_member_rules` | 읽기 전용. 지금 DB의 값으로 옛 판정(클라이언트의 「일반 사용자 허용」)과 새 판정(리소스와 사이트 리소스)을 견주어 결과가 다른 줄만 낸다. 아래 「판정 견주기」 |
 | 스코프의 일반 사용자 허용 켜기·끄기(#47) | `manage scopes members --resource <url> --name <scope> --allow` / `--deny`, 또는 admin 리소스 변경 화면의 스코프 줄 「일반 사용자 허용」 | 기본 꺼짐. 켜진 스코프는 그 리소스를 요청한 일반 사용자도 받는다(리소스 기준 — 다른 리소스의 같은 이름은 상관없다). `admin`·`editor`는 켤 수 없다(종료 코드 1). **「모든 AI 앱까지」인 리소스의 스코프를 여는 일은 곧 모든 AI 앱(DCR·CIMD)에 여는 일이다** — 클라이언트의 「일반 사용자 허용」이 꺼진 앱도 받는다(#231). 막으려면 리소스의 값을 내리거나 스코프를 닫거나(`--deny`, 다음 갱신부터 `invalid_grant`) 클라이언트를 비활성으로 둔다(아래 「클라이언트 폐기」). 감사 `scope.members_changed`. Flow MCP: `manage scopes members --resource https://flow.sandcorp.co.kr/mcp --name flow.read --allow`, 같은 식으로 `--name flow.write` |
 | 스코프 목록 | `manage scopes list [--resource <url>]` | `리소스 URL  스코프  members=on|off`(탭 구분) |
 | 클라이언트 폐기 | admin → 클라이언트(`/<admin>/oauth/client/`) → 고르고 action 「선택한 클라이언트 폐기(비활성)」 | 이후 인가·토큰 요청이 거부된다 |
@@ -175,6 +177,21 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 
 `<admin>`은 `DJANGO_ADMIN_PATH` 값. admin은 이 서비스 로그인(비밀번호 + TOTP)을 거친다. `client_id`는 `-`로 시작할 수 있으므로 명령에는 `--client-id=<id>`처럼 `=`로 붙여 쓴다(띄우면 옵션으로 읽혀 「expected one argument」).
 
+### 판정 견주기
+
+`manage compare_member_rules`는 모든 활성 클라이언트 × 「리소스 없음」과 모든 리소스(로그인 정보용 내부 리소스를 직접 적은 꼴 포함) × 그 클라이언트가 요청할 수 있는 스코프 묶음 × 대표·대표(소셜 세션)·일반 사용자를 견준다. 기계 클라이언트는 `/authorize`를 쓰지 않아 빠진다. 로그인의 결과는 바꾸지 않는다(지금 `/authorize`·`/token`은 옛 판정).
+
+```
+<client_id>\t<이름>\t<리소스 URL | (리소스 없음)>\t<스코프>\t<계정 종류>\t<옛 결과> → <새 결과>\t<살아 있는 동의>
+견준 수: 96, 다른 수: 2(살아 있는 동의가 있는 것 1)
+사이트 리소스가 비어 있고 「일반 사용자 허용」이 켜진 클라이언트: 1
+```
+
+- 스코프는 결과가 갈리는 종류(`openid` / 다른 로그인 정보 스코프나 리소스의 스코프, 일반 사용자 스코프인지, 리소스가 열었는지)마다 하나씩만 대표로 낸다. 한 줄은 같은 종류의 묶음 모두를 뜻한다. 더 작은 묶음이 같은 차이를 이미 보이면 그것을 품은 묶음은 내지 않는다(「다른 수」는 낸 줄 수).
+- 결과는 「받음」·「거절」·「step-up」(대표의 소셜 세션, 앱에서 인정되지 않는 패스키 세션).
+- 살아 있는 동의: 「일반 사용자의 동의 있음」은 지금 쓰는 연결이 있다는 뜻이다. 대표의 동의는 소셜 세션인지 담지 않아 「대표의 동의 있음」까지만 말한다.
+- 견준 것이 없으면(활성 클라이언트나 요청할 수 있는 리소스가 없음) 종료 코드 1이다. 다른 줄이 있어도 종료 코드는 0이다.
+
 ### 감사 로그
 
 admin → 감사 사건(`/<admin>/audit/auditevent/`). 읽기 전용(추가·수정·삭제 없음). 오른쪽 필터로 `kind`·`actor`·날짜, 위 검색, 날짜 계층으로 좁힌다. 열: 시각·kind·actor·client_id·ip(상세는 행을 연다).
@@ -191,6 +208,7 @@ admin → 감사 사건(`/<admin>/audit/auditevent/`). 읽기 전용(추가·수
 | `login.totp_enrolled` | TOTP 처음 등록 |
 | `logout` | 로그아웃(앱에서 온 것이면 `client_id`가 있다, #225) |
 | `client.logout_uris_changed` | 로그아웃 뒤 돌아갈 주소 등록·변경·비움 |
+| `client.site_resource_changed` | 사이트 리소스를 잇거나 풀거나 바꿈(새 값·옛 값) |
 | `client.registered` | DCR(`POST /register`)로 공개 클라이언트 등록 |
 | `client.cimd_rejected` | CIMD 문서를 거부(가져오기 실패·규칙 위반) |
 | `client.created` | 기밀 클라이언트 생성(명령·admin) |

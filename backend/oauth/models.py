@@ -214,8 +214,28 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
     allows_members = models.BooleanField(
         "일반 사용자 허용",
         default=False,
+        # db_default: the release that drops the field from the model inserts without it (#233).
+        db_default=False,
         help_text="켜면 대표 말고 일반 사용자(소셜 로그인 계정)도 이 클라이언트로 로그인한다. "
         "일반 사용자는 login·openid·profile·email 스코프만 받는다.",
+    )
+    # 「사이트 리소스」 (#235, spec #233): the resource of the site this client logs people into.
+    # Only for a client the administrator made for people (`services.site_resources`). No login
+    # reads it yet: only `manage.py compare_member_rules` does. Nullable: the release before
+    # this one inserts clients without it.
+    site_resource = models.ForeignKey(
+        Resource,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="site_clients",
+        verbose_name="사이트 리소스",
+        help_text=(
+            "일반 사용자를 받는 사이트의 로그인 클라이언트만 그 사이트의 리소스에 잇는다. "
+            "대표만 쓰는 클라이언트는 잇지 않고 비워 둔다. 이어 두면 그 리소스의 "
+            "「일반 사용자 허용」을 올릴 때(AI 앱과 함께 쓰는 리소스 등) 이 클라이언트도 함께 "
+            "열린다. 아직 로그인 판정에는 쓰지 않는다."
+        ),
     )
     # "패스키로 step-up 대신" (#212, spec #210): the owner's passkey session stands in for
     # password + TOTP at this app's `/authorize`. Off: the owner types password + TOTP again.
@@ -270,7 +290,13 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
             models.CheckConstraint(
                 condition=Q(allows_login_info=False) | Q(kind="public", registered_via="admin"),
                 name="oauth_client_login_info_admin_public_only",
-            )
+            ),
+            # A site resource only on a client the owner registered for people (#235).
+            models.CheckConstraint(
+                condition=Q(site_resource__isnull=True)
+                | Q(registered_via="admin", kind__in=["confidential", "public"]),
+                name="oauth_client_site_resource_admin_only",
+            ),
         ]
 
     def __str__(self) -> str:

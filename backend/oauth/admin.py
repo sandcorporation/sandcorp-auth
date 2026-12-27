@@ -36,9 +36,16 @@ from services.members import (
     record_members_changed,
     record_scope_members_changed,
 )
+from services.oidc import USERINFO_RESOURCE
 from services.post_logout_uris import checked_post_logout_uris, record_logout_uris_changed
 from services.public_clients import public_redirect_uris
 from services.redirect_uris import valid_redirect_uri
+from services.site_resources import (
+    SiteResourceRefused,
+    check_site_resource_url,
+    record_site_resource_changed,
+    takes_site_resource,
+)
 from services.webhooks import InvalidWebhookUrl, set_webhook, validate_webhook_url
 
 if TYPE_CHECKING:
@@ -174,6 +181,18 @@ class ClientChangeForm(_ClientForm):
         super().__init__(*args, **kwargs)
         if self.instance.kind == Client.Kind.MACHINE and "redirect_uris" in self.fields:
             self.fields["redirect_uris"].required = False
+        site = self.fields.get("site_resource")
+        if isinstance(site, forms.ModelChoiceField):  # not for a client that cannot be linked
+            site.queryset = Resource.objects.exclude(url=USERINFO_RESOURCE).order_by("url")
+
+    def clean_site_resource(self) -> Resource | None:
+        resource: Resource | None = self.cleaned_data.get("site_resource")
+        if resource is not None:
+            try:
+                check_site_resource_url(resource.url)
+            except SiteResourceRefused as error:
+                raise forms.ValidationError(str(error)) from None
+        return resource
 
     def clean_webhook_url(self) -> str:
         url = str(self.cleaned_data.get("webhook_url") or "").strip()
@@ -244,9 +263,11 @@ class ClientAdmin(_ClientAdmin):
         "kind",
         "active",
         "allows_members",
+        "site_resource",
         "passkey_step_up",
         "created_at",
     ]
+    list_select_related = ["site_resource"]
     list_filter = ["registered_via", "kind", "active", "allows_members", "passkey_step_up"]
     search_fields = ["name", "client_id"]
     ordering = ["-created_at"]
@@ -293,7 +314,12 @@ class ClientAdmin(_ClientAdmin):
         return super().get_fieldsets(request, obj)
 
     def get_readonly_fields(self, request: HttpRequest, obj: Client | None = None) -> list[str]:
-        return [] if obj is None else list(self.readonly_fields)
+        if obj is None:
+            return []
+        readonly = list(self.readonly_fields)
+        if not takes_site_resource(obj):
+            readonly.append("site_resource")
+        return readonly
 
     def save_model(
         self,
@@ -304,6 +330,12 @@ class ClientAdmin(_ClientAdmin):
     ) -> None:
         if change:
             super().save_model(request, obj, form, change)
+            if "site_resource" in form.changed_data:
+                before: int | None = form.initial.get("site_resource")
+                previous = None if before is None else Resource.objects.get(pk=before)
+                record_site_resource_changed(
+                    obj, previous, actor=request.user.get_username(), ip=client_ip(request)
+                )
             if "allows_members" in form.changed_data:
                 record_members_changed(
                     obj, actor=request.user.get_username(), ip=client_ip(request)

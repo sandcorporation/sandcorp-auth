@@ -2,8 +2,9 @@ from argparse import ArgumentParser
 from typing import NoReturn
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.db import transaction
 
-from oauth.models import Client
+from oauth.models import Client, Resource
 from services.confidential_clients import (
     InvalidRedirectUri,
     create_confidential_client,
@@ -13,10 +14,20 @@ from services.machine_clients import MachineClientError, create_machine_client
 from services.members import set_allows_members
 from services.post_logout_uris import set_post_logout_redirect_uris
 from services.public_clients import create_public_client
+from services.site_resources import (
+    OWNER_ONLY_WARNING,
+    SiteResourceRefused,
+    linkable_resource,
+    set_site_resource,
+)
 from services.webhooks import InvalidWebhookUrl, set_webhook
 
 ACTOR = "manage.py clients"
 CLIENT_ID_DASH_HINT = "`-`로 시작하는 client_id는 --client-id=<id> 꼴로 붙여 쓴다"
+SITE_RESOURCE_HELP = (
+    "사이트 리소스(일반 사용자를 받는 사이트의 리소스 URL). "
+    f"{OWNER_ONLY_WARNING} 아직 로그인 판정에는 쓰지 않는다"
+)
 
 
 class _ActionParser(CommandParser):
@@ -35,6 +46,7 @@ class Command(BaseCommand):
         "create-public(한 PC의 loopback에서 도는 프로그램용 공개 클라이언트, ADR 0007), "
         "create-machine(client_credentials로 토큰을 받는 기계 클라이언트), "
         "rotate-secret, members(일반 사용자 허용 켜기·끄기), "
+        "site-resource(사이트 리소스 잇기·풀기, #235), "
         "webhook(user.deleted 웹훅 주소·서명 비밀), "
         "logout-uris(앱에서 로그아웃한 뒤 돌아갈 주소), list. "
         "시크릿 원문은 발급할 때 한 번만 출력한다."
@@ -56,6 +68,7 @@ class Command(BaseCommand):
             action="store_true",
             help="일반 사용자(소셜 로그인 계정)도 받는다. 기본은 대표만",
         )
+        create.add_argument("--site-resource", help=SITE_RESOURCE_HELP)
         public = actions.add_parser(
             "create-public",
             help="공개 클라이언트를 만든다(PC의 loopback에서 도는 프로그램, 시크릿 없음·PKCE)",
@@ -79,6 +92,17 @@ class Command(BaseCommand):
             action="store_true",
             help="일반 사용자(소셜 로그인 계정)도 받는다. 기본은 대표만",
         )
+        public.add_argument("--site-resource", help=SITE_RESOURCE_HELP)
+        site = actions.add_parser(
+            "site-resource",
+            help="클라이언트를 사이트 리소스에 잇거나 푼다(#235)",
+            description=f"{SITE_RESOURCE_HELP}. 관리자가 등록한 기밀·공개 클라이언트에만 "
+            "하나를 잇는다. 로그인 정보용 내부 리소스에는 잇지 못한다. 보기는 `clients list`.",
+        )
+        site.add_argument("--client-id", required=True)
+        link = site.add_mutually_exclusive_group(required=True)
+        link.add_argument("--resource", help="이을 리소스 URL(이미 이어져 있으면 바꾼다)")
+        link.add_argument("--clear", action="store_true", help="이음을 푼다")
         machine = actions.add_parser(
             "create-machine",
             help="기계 클라이언트를 만든다(사람 없이 client_credentials로 토큰을 받는다)",
@@ -138,10 +162,14 @@ class Command(BaseCommand):
         if action == "create-confidential":
             uris = options["redirect_uris"]
             assert isinstance(uris, list)
+            site = self._site_resource(options["site_resource"])
             try:
-                issued = create_confidential_client(
-                    str(options["name"]), [str(uri) for uri in uris], actor=ACTOR
-                )
+                with transaction.atomic():
+                    issued = create_confidential_client(
+                        str(options["name"]), [str(uri) for uri in uris], actor=ACTOR
+                    )
+                    if site is not None:
+                        set_site_resource(issued.client, site, actor=ACTOR)
             except (InvalidRedirectUri, ValueError) as error:
                 raise CommandError(str(error), returncode=1) from None
             if options["allow_members"]:
@@ -150,13 +178,17 @@ class Command(BaseCommand):
         elif action == "create-public":
             uris = options["redirect_uris"]
             assert isinstance(uris, list)
+            site = self._site_resource(options["site_resource"])
             try:
-                created = create_public_client(
-                    str(options["name"]),
-                    [str(uri) for uri in uris],
-                    login_info=bool(options["login_info"]),
-                    actor=ACTOR,
-                )
+                with transaction.atomic():
+                    created = create_public_client(
+                        str(options["name"]),
+                        [str(uri) for uri in uris],
+                        login_info=bool(options["login_info"]),
+                        actor=ACTOR,
+                    )
+                    if site is not None:
+                        set_site_resource(created, site, actor=ACTOR)
             except (InvalidRedirectUri, ValueError) as error:
                 raise CommandError(str(error), returncode=1) from None
             if options["allow_members"]:
@@ -169,6 +201,7 @@ class Command(BaseCommand):
                 f"redirect_uris: {' '.join(created.redirect_uris)}\n"
                 f"login_info: {'on' if created.allows_login_info else 'off'}\n"
                 f"allows_members: {'on' if created.allows_members else 'off'}"
+                + ("" if site is None else f"\nsite_resource: {site.url}")
             )
         elif action == "create-machine":
             scopes = options["scopes"]
@@ -210,12 +243,15 @@ class Command(BaseCommand):
             set_allows_members(found, allowed, actor=ACTOR)
             state = "켰습니다" if allowed else "껐습니다"
             self.stdout.write(f"{found.name}({found.client_id})의 일반 사용자 허용을 {state}.")
+        elif action == "site-resource":
+            self._site_resource_link(options)
         elif action == "webhook":
             self._webhook(options)
         elif action == "logout-uris":
             self._logout_uris(options)
         else:
-            for client in Client.objects.select_related("machine_resource").order_by("created_at"):
+            clients = Client.objects.select_related("machine_resource", "site_resource")
+            for client in clients.order_by("created_at"):
                 state = "active" if client.active else "inactive"
                 members = "members=on" if client.allows_members else "members=off"
                 uris = " ".join(client.redirect_uris)
@@ -229,11 +265,43 @@ class Command(BaseCommand):
                     f"{client.name}\t{uris}\t{members}\twebhook={client.webhook_url or 'off'}"
                     + ("\tlogin_info=on" if client.allows_login_info else "")
                     + (
+                        f"\tsite_resource={client.site_resource.url}"
+                        if client.site_resource is not None
+                        else ""
+                    )
+                    + (
                         f"\tlogout_uris={' '.join(client.post_logout_redirect_uris)}"
                         if client.post_logout_redirect_uris
                         else ""
                     )
                 )
+
+    def _site_resource(self, url: object) -> Resource | None:
+        """The resource to link to, checked before anything is written; None without `url`."""
+        if url is None:
+            return None
+        try:
+            return linkable_resource(str(url))
+        except SiteResourceRefused as error:
+            raise CommandError(str(error), returncode=1) from None
+
+    def _site_resource_link(self, options: dict[str, object]) -> None:
+        client_id = str(options["client_id"])
+        found = Client.objects.filter(client_id=client_id).first() if client_id.isascii() else None
+        if found is None:
+            raise CommandError(f"클라이언트가 없습니다: {client_id}", returncode=1)
+        resource = None if options["clear"] else self._site_resource(options["resource"])
+        try:
+            set_site_resource(found, resource, actor=ACTOR)
+        except SiteResourceRefused as error:
+            raise CommandError(str(error), returncode=1) from None
+        if resource is None:
+            self.stdout.write(f"{found.name}({found.client_id})의 사이트 리소스를 비웠습니다.")
+            return
+        self.stdout.write(
+            f"{found.name}({found.client_id})의 사이트 리소스: {resource.url}\n"
+            "아직 로그인 판정에는 쓰지 않습니다."
+        )
 
     def _logout_uris(self, options: dict[str, object]) -> None:
         client_id = str(options["client_id"])
@@ -299,6 +367,8 @@ class Command(BaseCommand):
                 f"redirect_uris: {' '.join(client.redirect_uris)}\n"
                 f"allows_members: {'on' if client.allows_members else 'off'}\n"
             )
+            if client.site_resource is not None:
+                bound += f"site_resource: {client.site_resource.url}\n"
         self.stdout.write(
             f"{headline}\n"
             f"name: {client.name}\n"

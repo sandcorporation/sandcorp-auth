@@ -11,6 +11,7 @@ is marked `allows_members`, or it registered itself and asks a resource set to
 `Resource.MemberAccess.ALL_APPS` for scopes that resource opened (#231).
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -177,9 +178,12 @@ def member_email_verified(user: User) -> bool:
 
 def opened_scopes(resource: Resource) -> frozenset[str]:
     """The scopes *of this resource* marked `members_allowed` (#47). The same name in another
-    resource does not count."""
-    marked = resource.scopes.filter(members_allowed=True).exclude(name__in=NEVER_MEMBER_SCOPES)
-    return frozenset(marked.values_list("name", flat=True))
+    resource does not count. Reads `resource.scopes.all()`, so prefetched scopes cost no query."""
+    return frozenset(
+        scope.name
+        for scope in resource.scopes.all()
+        if scope.members_allowed and scope.name not in NEVER_MEMBER_SCOPES
+    )
 
 
 def member_scopes(resource: Resource) -> frozenset[str]:
@@ -188,14 +192,9 @@ def member_scopes(resource: Resource) -> frozenset[str]:
     return MEMBER_SCOPES | opened_scopes(resource)
 
 
-def client_accepts_members(client: Client, scopes: list[str], resource: Resource) -> bool:
-    """Whether `client` takes a member for `scopes` of `resource`: it is marked
-    `allows_members`, or it registered itself (a public DCR or CIMD client), the resource is set
-    to 「모든 AI 앱까지」 and every scope is one it opened (#231). /authorize, /token, the token
-    generator and the login screen all ask here; what a member may hold at all is
-    `member_scopes`."""
-    if client.allows_members:
-        return True
+def self_registered_accepts(client: Client, scopes: list[str], resource: Resource) -> bool:
+    """A public client that registered itself (DCR, CIMD), asking a resource set to 「모든 AI
+    앱까지」 for scopes that resource opened, at least one (#231)."""
     return (
         client.is_public
         and client.registered_via in (Client.Via.DCR, Client.Via.CIMD)
@@ -203,6 +202,55 @@ def client_accepts_members(client: Client, scopes: list[str], resource: Resource
         and bool(scopes)
         and set(scopes) <= opened_scopes(resource)
     )
+
+
+def client_accepts_members(client: Client, scopes: list[str], resource: Resource) -> bool:
+    """Whether `client` takes a member for `scopes` of `resource`: it is marked
+    `allows_members`, or `self_registered_accepts` (#231). /authorize, /token, the token
+    generator and the login screen all ask here; what a member may hold at all is
+    `member_scopes`."""
+    return client.allows_members or self_registered_accepts(client, scopes, resource)
+
+
+_OPEN_TO_OUR_SITES: Final = (Resource.MemberAccess.OUR_SITES, Resource.MemberAccess.ALL_APPS)
+
+
+def client_accepts_members_by_resource(
+    client: Client, scopes: list[str], resource: Resource
+) -> bool:
+    """The decision of spec #233 (rows 1-5 of its rule table), to replace
+    `client_accepts_members` in deploy B (#236). No login calls it yet; only
+    `manage.py compare_member_rules` does.
+
+    A client the administrator registered takes a member when its site resource
+    (`Client.site_resource`) is linked and open (「우리 사이트만」 or more) and so is the resource
+    asked for; the login info resource, asked for by name or not at all, is not asked whether it
+    is open. A self-registered client is `self_registered_accepts`; a machine client takes
+    nobody. `allows_members` is not read."""
+    if client.kind == Client.Kind.MACHINE:
+        return False
+    if client.registered_via != Client.Via.ADMIN:
+        return self_registered_accepts(client, scopes, resource)
+    site = client.site_resource
+    if site is None or site.member_access not in _OPEN_TO_OUR_SITES:
+        return False
+    return resource.url == USERINFO_RESOURCE or resource.member_access in _OPEN_TO_OUR_SITES
+
+
+type MemberDecision = Callable[[Client, list[str], Resource], bool]
+
+
+def check_member_request(
+    client: Client, scopes: list[str], resource: Resource, accepts: MemberDecision
+) -> None:
+    """What a member may get from `client` whoever they are: `accepts` takes the request, and
+    every scope is a member scope for `resource` (`member_scopes`). Raises MemberClientRefused /
+    MemberScopeRefused, in that order."""
+    if not accepts(client, scopes, resource):
+        raise MemberClientRefused(client.client_id)
+    refused = sorted(set(scopes) - member_scopes(resource))
+    if refused:
+        raise MemberScopeRefused(refused)
 
 
 def check_member_grant(user: User, client: Client, scopes: list[str], resource: Resource) -> None:
@@ -216,11 +264,7 @@ def check_member_grant(user: User, client: Client, scopes: list[str], resource: 
         raise MemberInactive(user.get_username())
     if not is_member(user):
         return
-    if not client_accepts_members(client, scopes, resource):
-        raise MemberClientRefused(client.client_id)
-    refused = sorted(set(scopes) - member_scopes(resource))
-    if refused:
-        raise MemberScopeRefused(refused)
+    check_member_request(client, scopes, resource, client_accepts_members)
     if needs_terms(user):
         raise MemberTermsPending(user.username)
 
