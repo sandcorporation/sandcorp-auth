@@ -18,12 +18,12 @@ from tests.conftest import (
     OWNER_USERNAME,
     PORTFOLIO,
     FrozenClock,
+    closed_confidential_client,
     exchange_code,
     obtain_authorization_code,
     open_to_self_registered,
     refresh,
     totp_code,
-    unlinked_confidential_client,
     use_https,
 )
 from tests.fake_authenticator import FakeAuthenticator
@@ -58,7 +58,7 @@ def switch(app: OAuthClient, on: bool) -> None:
 
 def test_a_new_client_has_the_switch_on(members_app: OAuthClient) -> None:  # noqa: F811
     assert members_app.passkey_step_up is True
-    issued = unlinked_confidential_client("x", ["https://x.example/cb"], actor="test")
+    issued = closed_confidential_client("x", ["https://x.example/cb"], actor="test")
     assert issued.client.passkey_step_up is True
 
 

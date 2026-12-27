@@ -16,7 +16,10 @@ from django.utils import timezone
 from adapters.randomness import set_randomness
 from oauth.models import Client as OAuthClient
 from services.signing import b64url, new_client_id
-from tests.conftest import RecordingRandomness, a_site_resource
+from tests.conftest import (
+    RecordingRandomness,
+    a_site_resource,
+)
 
 DASH_BYTES = b"\xf8" * 16  # b64url starts with "-"
 
@@ -88,6 +91,7 @@ def dash_client(db: None) -> OAuthClient:
         kind=OAuthClient.Kind.CONFIDENTIAL,
         secret_hash=make_password("old-secret"),
         registered_via=OAuthClient.Via.ADMIN,
+        site_resource=a_site_resource(),
         created_at=timezone.now(),
     )
 

@@ -288,6 +288,13 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
                 | Q(registered_via="admin", kind__in=["confidential", "public"]),
                 name="oauth_client_site_resource_admin_only",
             ),
+            # …and never empty on an active one (#245, spec #233). Inactive clients, machine
+            # clients and self-registered ones (DCR, CIMD) stay without.
+            models.CheckConstraint(
+                condition=Q(site_resource__isnull=False)
+                | ~Q(active=True, registered_via="admin", kind__in=["confidential", "public"]),
+                name="oauth_client_active_admin_has_site",
+            ),
         ]
 
     def __str__(self) -> str:

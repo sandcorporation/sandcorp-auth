@@ -14,16 +14,18 @@ from django.test import Client
 from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import Resource, SigningKey
+from services.members import client_accepts_members
+from services.oidc import USERINFO_RESOURCE
 from tests.conftest import (
     TEST_SITE,
     FrozenClock,
     a_site_resource,
     authorize_query,
+    closed_public_client,
     exchange_code,
     obtain_authorization_code,
-    unlink_site,
-    unlinked_public_client,
     use_https,
+    without_a_site,
 )
 from tests.test_members import redirect_error
 from tests.test_oidc import OWNER_EMAIL, set_profile, verify_id_token
@@ -128,11 +130,18 @@ def test_the_mark_is_only_for_admin_public_clients(dcr_client: OAuthClient) -> N
 
 
 def test_members_need_a_site_resource(member_client: Client) -> None:
-    app = create_public("--login-info")[0]
-    unlink_site(app)
+    app = create_public("--login-info")[0]  # linked to a closed one
     use_https(member_client)
     url = "/authorize?" + login_info_query(app)
     assert redirect_error(member_client.get(url)) == "access_denied"
+
+    # With none: no active client is without (#245), so the decision is asked directly.
+    site = app.site_resource
+    assert site is not None
+    Resource.objects.filter(pk=site.pk).update(member_access="our_sites")
+    internal = Resource.objects.get(url=USERINFO_RESOURCE)
+    assert client_accepts_members(OAuthClient.objects.get(pk=app.pk), ["openid"], internal)
+    assert not client_accepts_members(without_a_site(app), ["openid"], internal)
 
 
 def test_a_sites_public_client_logs_a_member_in(
@@ -193,7 +202,7 @@ def test_create_public_takes_only_loopback_ip_uris_with_a_port(uri: str) -> None
 
 
 def test_ipv6_loopback_is_accepted() -> None:
-    client = unlinked_public_client(
+    client = closed_public_client(
         "v6", ["http://[::1]:8090/auth/callback"], login_info=True, actor="test"
     )
     assert client.redirect_uris == ["http://[::1]:8090/auth/callback"]

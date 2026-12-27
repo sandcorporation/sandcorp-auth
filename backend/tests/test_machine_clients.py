@@ -21,7 +21,7 @@ from tests.conftest import (
     OWNER_USERNAME,
     PORTFOLIO,
     FrozenClock,
-    unlinked_confidential_client,
+    closed_confidential_client,
     use_https,
 )
 from tests.reference_validator import (
@@ -204,7 +204,7 @@ def test_scope_deleted_from_the_resource_is_dropped(client: Client, machine: Iss
 
 
 def test_confidential_client_is_refused(client: Client, signing_key: SigningKey) -> None:
-    issued = unlinked_confidential_client("관리", ["https://sandcorp.co.kr/cb"], actor="test")
+    issued = closed_confidential_client("관리", ["https://sandcorp.co.kr/cb"], actor="test")
 
     response = post_token(client, credentials_form(), basic(issued.client.client_id, issued.secret))
 

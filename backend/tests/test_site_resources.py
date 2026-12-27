@@ -26,7 +26,11 @@ from oauth.models import Client as OAuthClient
 from oauth.models import Resource, Scope
 from services.machine_clients import create_machine_client
 from services.oidc import USERINFO_RESOURCE
-from tests.conftest import unlink_site, unlinked_confidential_client, unlinked_public_client
+from tests.conftest import (
+    closed_confidential_client,
+    closed_public_client,
+    unlink_site,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -45,11 +49,16 @@ def shop(db: None) -> Resource:
 
 
 def confidential(name: str = "Shop admin") -> OAuthClient:
-    return unlinked_confidential_client(name, [CALLBACK]).client
+    """An inactive one with no site resource: the only kind the database lets be without."""
+    app = closed_confidential_client(name, [CALLBACK]).client
+    unlink_site(app)
+    return app
 
 
 def public() -> OAuthClient:
-    return unlinked_public_client("Shop desktop", [LOOPBACK], login_info=False)
+    app = closed_public_client("Shop desktop", [LOOPBACK], login_info=False)
+    unlink_site(app)
+    return app
 
 
 def site_of(app: OAuthClient) -> str | None:

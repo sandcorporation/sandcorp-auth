@@ -38,11 +38,11 @@ from tests.conftest import (
     FrozenClock,
     a_site_resource,
     authorize_query,
+    closed_confidential_client,
+    closed_public_client,
     make_member,
     obtain_tokens,
     refresh,
-    unlinked_confidential_client,
-    unlinked_public_client,
     use_https,
 )
 
@@ -60,7 +60,7 @@ FLOW_KEYS = [NEXT_KEY, PENDING_APP_KEY, PENDING_SOCIAL_KEY, PENDING_SIGNUP_KEY, 
 @pytest.fixture
 def app(signing_key: SigningKey) -> OAuthClient:
     """A confidential app with one registered address to come back to."""
-    issued = unlinked_confidential_client("앱", [APP_CALLBACK], actor="test")
+    issued = closed_confidential_client("앱", [APP_CALLBACK], actor="test")
     set_post_logout_redirect_uris(issued.client, [BACK], actor="test")
     issued.client.refresh_from_db()
     return issued.client
@@ -68,7 +68,7 @@ def app(signing_key: SigningKey) -> OAuthClient:
 
 @pytest.fixture
 def other_app(signing_key: SigningKey) -> OAuthClient:
-    issued = unlinked_confidential_client("다른 앱", ["https://other.example.com/cb"], actor="test")
+    issued = closed_confidential_client("다른 앱", ["https://other.example.com/cb"], actor="test")
     return issued.client
 
 
@@ -784,7 +784,7 @@ def test_the_command_needs_an_address_or_clear_and_a_known_client(app: OAuthClie
 
 
 def test_a_loopback_public_client_may_use_http_on_loopback(db: None) -> None:
-    public = unlinked_public_client("PC", ["http://127.0.0.1:9/cb"], login_info=False, actor="test")
+    public = closed_public_client("PC", ["http://127.0.0.1:9/cb"], login_info=False, actor="test")
 
     call_command(
         "clients",

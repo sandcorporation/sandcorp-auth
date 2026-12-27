@@ -17,19 +17,21 @@ from oauth.models import AuthorizationCode, Consent, Resource, Scope, SigningKey
 from oauth.models import Client as OAuthClient
 from oauth.tokens import SandcorpTokenGenerator
 from services.machine_clients import create_machine_client
-from services.members import set_resource_member_access
+from services.members import client_accepts_members, set_resource_member_access
 from services.oidc import USERINFO_RESOURCE
 from services.site_resources import set_site_resource
+from services.step_up import member_level
 from tests.conftest import (
     PKCE_VERIFIER,
     FakeProviders,
     authorize_query,
+    closed_confidential_client,
+    closed_public_client,
     ensure_terms_documents,
     exchange_code,
     refresh,
-    unlinked_confidential_client,
-    unlinked_public_client,
     use_https,
+    without_a_site,
 )
 from tests.test_members import redirect_error
 from tests.test_oidc import unverified, userinfo, verify_id_token
@@ -83,15 +85,11 @@ def admin_rows(kind: str) -> list[Case]:
             shut,
         )
         for how, asks in (("no-resource", None), ("internal-resource", USERINFO_RESOURCE))
-        for site, shut in (
-            (OUR_SITES, State(site=CLOSED)),
-            (ALL_APPS, State(site=UNLINKED)),  # row 3
-        )
+        for site, shut in ((OUR_SITES, State(site=CLOSED)), (ALL_APPS, State(site=CLOSED)))
     ]
     rows += [
         Case("row_2-asked-closed", kind, NOTES, "login", linked, State(notes=CLOSED)),
         Case("row_2-site-closed", kind, NOTES, "login", linked, State(site=CLOSED)),
-        Case("row_3-unlinked", kind, NOTES, "login", linked, State(site=UNLINKED)),
         Case("row_2-all-apps", kind, NOTES, "read", State(ALL_APPS, ALL_APPS), State(notes=CLOSED)),
     ]
     return rows
@@ -137,10 +135,10 @@ class App:
 
 def make_app(request: pytest.FixtureRequest, kind: str, name: str = "Shop") -> App:
     if kind == "confidential":
-        issued = unlinked_confidential_client(name, [CALLBACK], actor="test")
+        issued = closed_confidential_client(name, [CALLBACK], actor="test")
         return App(issued.client, issued.secret)
     if kind == "public":
-        return App(unlinked_public_client(name, [LOOPBACK], login_info=True, actor="test"))
+        return App(closed_public_client(name, [LOOPBACK], login_info=True, actor="test"))
     return App(request.getfixturevalue(f"{kind}_client"))
 
 
@@ -309,7 +307,8 @@ def test_row_6_the_owner_with_password_and_totp_is_as_before(
     logged_in_client: Client, owner: User, request: pytest.FixtureRequest, kind: str
 ) -> None:
     app = make_app(request, kind)
-    arrange(app, State(UNLINKED, CLOSED))
+    # A client of the administrator stays linked, so its site is closed instead.
+    arrange(app, State(CLOSED if kind in ("confidential", "public") else UNLINKED, CLOSED))
     url = request_url(app, NOTES, "admin")
 
     tokens = exchange(logged_in_client, app, code_for(logged_in_client, url))
@@ -424,6 +423,34 @@ def test_row_8_a_weak_owner_code_or_refresh_token_of_a_self_registered_client_is
     assert_invalid_grant_at_refresh(weak_client, app, tokens["refresh_token"])
 
 
+# --- row 3: no site resource ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("asks", "scope"), [(USERINFO_RESOURCE, "openid"), (NOTES, "login")], ids=["internal", "asked"]
+)
+@pytest.mark.parametrize("kind", ["confidential", "public"])
+def test_row_3_without_a_site_resource_a_member_is_refused_and_a_weak_owner_steps_up(
+    request: pytest.FixtureRequest,
+    member: User,
+    owner: User,
+    kind: str,
+    asks: str,
+    scope: str,
+) -> None:
+    """The database holds no such active client (#245), so the generator is asked directly."""
+    app = make_app(request, kind)
+    arrange(app, State(ALL_APPS, ALL_APPS))  # everything else open
+    assert generate(app.fresh(), member, scope, resource_of(asks))
+    unlinked = without_a_site(app.row)
+
+    with pytest.raises(RuntimeError):
+        generate(unlinked, member, scope, resource_of(asks))
+    with pytest.raises(RuntimeError):
+        generate(unlinked, owner, scope, resource_of(asks), via_social=True)
+    assert not member_level(unlinked, [scope], resource_of(asks))
+
+
 # --- sites and resources shared ------------------------------------------------------------------
 
 
@@ -444,11 +471,11 @@ def test_opening_a_shared_resource_to_all_apps_opens_only_the_linked_client(
     member_client: Client, request: pytest.FixtureRequest
 ) -> None:
     linked = make_app(request, "confidential", "Shop")
-    unlinked = make_app(request, "confidential", "Back office")
+    elsewhere = make_app(request, "confidential", "Back office")  # of a site of its own
     shop = Resource.objects.get(url=SHOP)
     set_site_resource(linked.row, shop, actor="test")
     use_https(member_client)
-    urls = [request_url(app, SHOP, "read") for app in (linked, unlinked)]
+    urls = [request_url(app, SHOP, "read") for app in (linked, elsewhere)]
     for url in urls:
         assert redirect_error(member_client.get(url)) == "access_denied"
 
@@ -456,14 +483,14 @@ def test_opening_a_shared_resource_to_all_apps_opens_only_the_linked_client(
 
     assert member_client.get(urls[0]).status_code == 200
     assert redirect_error(member_client.get(urls[1])) == "access_denied"
+    opened = Resource.objects.get(url=SHOP)
+    assert not client_accepts_members(without_a_site(elsewhere.row), ["read"], opened)
 
 
 # --- no resource and the internal resource written out -------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "state", [State(), State(site=CLOSED), State(site=UNLINKED)], ids=["open", "closed", "unlinked"]
-)
+@pytest.mark.parametrize("state", [State(), State(site=CLOSED)], ids=["open", "closed"])
 def test_no_resource_and_the_internal_one_end_alike(
     member_client: Client, request: pytest.FixtureRequest, state: State
 ) -> None:
@@ -523,7 +550,6 @@ def test_a_new_person_from_a_site_signs_up_agrees_consents_and_gets_tokens(
     ("kind", "state"),
     [
         ("confidential", State(site=CLOSED)),
-        ("confidential", State(site=UNLINKED)),
         ("dcr", State(UNLINKED, ALL_APPS)),
     ],
 )
