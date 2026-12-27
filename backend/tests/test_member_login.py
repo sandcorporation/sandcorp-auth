@@ -16,11 +16,9 @@ from adapters.clock import get_clock
 from oauth.models import AuthorizationCode, Consent, Resource, Scope, SigningKey
 from oauth.models import Client as OAuthClient
 from oauth.tokens import SandcorpTokenGenerator
-from services.confidential_clients import create_confidential_client
 from services.machine_clients import create_machine_client
 from services.members import set_resource_member_access
 from services.oidc import USERINFO_RESOURCE
-from services.public_clients import create_public_client
 from services.site_resources import set_site_resource
 from tests.conftest import (
     PKCE_VERIFIER,
@@ -29,6 +27,8 @@ from tests.conftest import (
     ensure_terms_documents,
     exchange_code,
     refresh,
+    unlinked_confidential_client,
+    unlinked_public_client,
     use_https,
 )
 from tests.test_members import redirect_error
@@ -137,10 +137,10 @@ class App:
 
 def make_app(request: pytest.FixtureRequest, kind: str, name: str = "Shop") -> App:
     if kind == "confidential":
-        issued = create_confidential_client(name, [CALLBACK], actor="test")
+        issued = unlinked_confidential_client(name, [CALLBACK], actor="test")
         return App(issued.client, issued.secret)
     if kind == "public":
-        return App(create_public_client(name, [LOOPBACK], login_info=True, actor="test"))
+        return App(unlinked_public_client(name, [LOOPBACK], login_info=True, actor="test"))
     return App(request.getfixturevalue(f"{kind}_client"))
 
 

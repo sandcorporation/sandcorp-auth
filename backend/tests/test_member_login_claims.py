@@ -6,7 +6,6 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
-from oauth.models import Client as OAuthClient
 from oauth.models import Resource, SigningKey
 from services.confidential_clients import create_confidential_client
 from services.oidc import USERINFO_RESOURCE
@@ -43,9 +42,10 @@ def test_a_member_of_a_site_that_takes_members_gets_the_same_tokens(
     shop = Resource.objects.create(
         name="Shop", url="https://shop.example.com/api", member_access="our_sites"
     )
-    issued = create_confidential_client("Shop", ["https://shop.example.com/cb"], actor="test")
+    issued = create_confidential_client(
+        "Shop", ["https://shop.example.com/cb"], site_resource=shop, actor="test"
+    )
     app = issued.client
-    OAuthClient.objects.filter(pk=app.pk).update(site_resource=shop)
     code, verifier = obtain_authorization_code(
         member_client, app, resource=None, scope="openid profile email", nonce="n-1"
     )

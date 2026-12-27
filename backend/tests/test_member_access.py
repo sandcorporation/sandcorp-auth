@@ -21,10 +21,8 @@ from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import Resource, Scope, SigningKey
 from oauth.tokens import SandcorpTokenGenerator
-from services.confidential_clients import create_confidential_client
 from services.machine_clients import create_machine_client
 from services.oidc import USERINFO_RESOURCE
-from services.public_clients import create_public_client
 from tests.conftest import (
     PKCE_VERIFIER,
     FakeProviders,
@@ -34,6 +32,8 @@ from tests.conftest import (
     make_member,
     obtain_authorization_code,
     refresh,
+    unlinked_confidential_client,
+    unlinked_public_client,
     use_https,
 )
 from tests.fake_authenticator import FakeAuthenticator
@@ -97,11 +97,11 @@ def generate(
 def admin_client(kind: str) -> OAuthClient:
     """A client the administrator made: confidential, public (loopback) or machine."""
     if kind == "confidential":
-        return create_confidential_client(
+        return unlinked_confidential_client(
             "Notes web", ["https://app.example.com/callback"], actor="test"
         ).client
     if kind == "public":
-        return create_public_client(
+        return unlinked_public_client(
             "Notes desktop", ["http://127.0.0.1:5123/callback"], login_info=False, actor="test"
         )
     return create_machine_client("Notes batch", NOTES, ["notes.read"], actor="test").client
@@ -244,7 +244,7 @@ def test_row_5_a_sites_client_gets_what_a_self_registered_one_does_not(
 ) -> None:
     if resource != NOTES:
         open_resource(resource, OUR_SITES)
-    issued = create_confidential_client(
+    issued = unlinked_confidential_client(
         "Notes web", ["https://app.example.com/callback"], actor="test"
     )
     OAuthClient.objects.filter(pk=issued.client.pk).update(site_resource=notes)

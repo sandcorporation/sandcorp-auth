@@ -10,12 +10,11 @@ from django.utils import timezone
 
 from oauth.models import Client as OAuthClient
 from oauth.models import Resource, Scope
-from services.confidential_clients import create_confidential_client
 from services.machine_clients import create_machine_client
 from services.members import check_member_grant, client_accepts_members
 from services.oidc import USERINFO_RESOURCE
-from services.public_clients import create_public_client
 from services.step_up import member_level
+from tests.conftest import unlinked_confidential_client, unlinked_public_client
 
 pytestmark = pytest.mark.django_db
 
@@ -54,9 +53,9 @@ def a_client(
     login_info: bool = False,
 ) -> OAuthClient:
     if kind == "confidential":
-        app = create_confidential_client(name, [CALLBACK], actor="test").client
+        app = unlinked_confidential_client(name, [CALLBACK], actor="test").client
     elif kind == "public":
-        app = create_public_client(
+        app = unlinked_public_client(
             name, ["http://127.0.0.1:5123/callback"], login_info=login_info, actor="test"
         )
     elif kind == "machine":

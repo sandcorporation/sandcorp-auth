@@ -14,9 +14,16 @@ from django.test import Client
 from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import Resource, Scope, SigningKey
-from services.confidential_clients import IssuedClient, create_confidential_client
+from services.confidential_clients import IssuedClient
 from services.machine_clients import UnknownResource, UnknownScope, create_machine_client
-from tests.conftest import NEWS, OWNER_USERNAME, PORTFOLIO, FrozenClock, use_https
+from tests.conftest import (
+    NEWS,
+    OWNER_USERNAME,
+    PORTFOLIO,
+    FrozenClock,
+    unlinked_confidential_client,
+    use_https,
+)
 from tests.reference_validator import (
     JwksCache,
     TokenRejected,
@@ -197,7 +204,7 @@ def test_scope_deleted_from_the_resource_is_dropped(client: Client, machine: Iss
 
 
 def test_confidential_client_is_refused(client: Client, signing_key: SigningKey) -> None:
-    issued = create_confidential_client("관리", ["https://sandcorp.co.kr/cb"], actor="test")
+    issued = unlinked_confidential_client("관리", ["https://sandcorp.co.kr/cb"], actor="test")
 
     response = post_token(client, credentials_form(), basic(issued.client.client_id, issued.secret))
 

@@ -225,7 +225,7 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
             "사이트용 리소스를 따로 만들어 닫힘으로 두고 거기에 잇는다"
             "(함께 쓰는 리소스에 이으면 그 리소스를 일반 사용자에게 열 때 "
             "이 사이트의 로그인도 함께 열린다). "
-            "비워 두면 일반 사용자를 받지 않는다."
+            "관리자가 등록한 활성 기밀·공개 클라이언트는 비울 수 없다."
         ),
     )
     # "패스키로 step-up 대신" (#212, spec #210): the owner's passkey session stands in for

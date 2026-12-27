@@ -98,11 +98,13 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 
    셸 기록에 남지 않게 `--password`는 쓰지 않는다. 계정은 하나뿐이라 두 번째 `create`는 종료 코드 1.
 6. **첫 로그인과 TOTP 등록** — 브라우저로 `https://auth.sandcorp.co.kr/login` → username·비밀번호 → 화면의 QR(또는 비밀 문자열)을 인증 앱에 등록하고 6자리 코드를 넣는다. 이후 로그인은 비밀번호 + TOTP 코드다.
-7. **두 사이트의 기밀 클라이언트 만들기**(사이트 관리 화면 로그인용). portfolio의 admin 경로는 portfolio `.env`의 실제 값으로 바꿔 넣는다 — **끝 슬래시 포함**, 문자 하나까지 같아야 한다.
+7. **두 사이트의 기밀 클라이언트 만들기**(사이트 관리 화면 로그인용). portfolio의 admin 경로는 portfolio `.env`의 실제 값으로 바꿔 넣는다 — **끝 슬래시 포함**, 문자 하나까지 같아야 한다. 클라이언트는 사이트 리소스가 있어야 만들어진다. 대표만 쓰는 관리 화면이므로 AI 앱이 쓰는 리소스가 아니라 관리 화면용 리소스를 따로 만들고 닫힘 그대로 둔다(3절 「새 사이트 붙이기」).
 
    ```sh
-   docker exec -it sandcorp-auth-web-1 python manage.py clients create-confidential --name "sandcorp.co.kr 관리" --redirect-uri "https://sandcorp.co.kr/<portfolio admin 경로>/oauth/callback/"
-   docker exec -it sandcorp-auth-web-1 python manage.py clients create-confidential --name "뉴스 관리" --redirect-uri "https://news.sandcorp.co.kr/auth/callback"
+   docker exec -it sandcorp-auth-web-1 python manage.py resources create --name "sandcorp.co.kr 관리 화면" --url "<portfolio 관리 화면 리소스 URL>"
+   docker exec -it sandcorp-auth-web-1 python manage.py clients create-confidential --name "sandcorp.co.kr 관리" --redirect-uri "https://sandcorp.co.kr/<portfolio admin 경로>/oauth/callback/" --site-resource "<portfolio 관리 화면 리소스 URL>"
+   docker exec -it sandcorp-auth-web-1 python manage.py resources create --name "뉴스 관리 화면" --url "<뉴스 관리 화면 리소스 URL>"
+   docker exec -it sandcorp-auth-web-1 python manage.py clients create-confidential --name "뉴스 관리" --redirect-uri "https://news.sandcorp.co.kr/auth/callback" --site-resource "<뉴스 관리 화면 리소스 URL>"
    ```
 
    출력(시크릿은 **이때 한 번만** 보인다. DB에는 해시만 남는다):
@@ -113,6 +115,7 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
    client_id: 5_uKwWLN72j9_e9N1U5ZAA
    client_secret: smP-7mzLaO3l…
    redirect_uris: https://news.sandcorp.co.kr/auth/callback
+   site_resource: <뉴스 관리 화면 리소스 URL>
    시크릿은 지금 한 번만 보입니다(저장된 것은 해시뿐). 사이트 설정에 바로 넣으세요.
    ```
 
@@ -123,7 +126,7 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
    | portfolio | `https://sandcorp.co.kr/<admin 경로>/oauth/callback/` | `https://sandcorp.co.kr/mcp` | `login` | `client_secret_basic` |
    | 뉴스 | `https://news.sandcorp.co.kr/auth/callback` | `https://news.sandcorp.co.kr/mcp` | `login` | `client_secret_basic` |
 
-   그 밖에 두 사이트 공통: 발급자 `https://auth.sandcorp.co.kr`, JWKS `https://auth.sandcorp.co.kr/.well-known/jwks.json`, `AUTH_OWNER_SUB=farrar142`. admin(`/<DJANGO_ADMIN_PATH>/oauth/client/add/`)에서도 같은 것을 만들 수 있다(저장 뒤 메시지로 시크릿 한 번).
+   그 밖에 두 사이트 공통: 발급자 `https://auth.sandcorp.co.kr`, JWKS `https://auth.sandcorp.co.kr/.well-known/jwks.json`, `AUTH_OWNER_SUB=farrar142`. admin(`/<DJANGO_ADMIN_PATH>/oauth/client/add/`)에서도 같은 것을 만들 수 있다(「사이트 리소스」 필수, 저장 뒤 메시지로 시크릿 한 번).
 8. **확인**
 
    ```sh
@@ -152,11 +155,11 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 | TOTP 초기화(폰 분실) | `manage owner reset-totp` | 장치를 지운다. 다음 로그인에서 다시 등록한다 |
 | 클라이언트 시크릿 재발급 | `manage clients rotate-secret --client-id=<id>`(기밀·기계) 또는 admin 클라이언트 변경 화면 「시크릿 재발급」 | 옛 시크릿은 **즉시** 무효. 새 시크릿을 사이트 `.env`에 넣고 사이트를 다시 배포할 때까지 그 사이트 관리 화면 로그인이 실패한다 |
 | 기계 클라이언트 만들기(#76) | `manage clients create-machine --name <이름> --resource <리소스 URL> --scope "<스코프> [<스코프> …]"` (`--scope`는 여러 번 줘도 된다) | 사람 없이 `grant_type=client_credentials`로 토큰을 받는 서비스용(예: promptlab 스모크, 리소스 `https://promptlab.sandcorp.co.kr/api`). 리소스는 등록된 것, 스코프는 그 리소스의 것만(아니면 종료 코드 1). `client_id`·`client_secret`은 **한 번만** 출력(DB엔 해시). 토큰은 10분, refresh 없음, `sub=client:<client_id>`·`acct=machine`(`docs/resource-server-token-validation.md` 12절). 감사 `client.created`(kind=machine), 발급마다 `token.issued`. 재발급은 위 `rotate-secret`, 끄기는 admin 「비활성」 |
-| PC 프로그램(loopback) 공개 클라이언트 만들기(#102, ADR 0007) | `manage clients create-public --name <이름> --redirect-uri http://127.0.0.1:<포트>/<경로> [--redirect-uri …] [--login-info] [--site-resource <URL>]` | 한 PC에 깔려 loopback에서 도는 프로그램용. 시크릿 없음·PKCE S256·`token_endpoint_auth_method=none`. redirect는 `127.0.0.1`·`[::1]`의 http, 포트를 꼭 적고 **포트까지 정확히 일치**(`localhost`·https는 종료 코드 1). `--login-info`면 `openid`·`profile`·`email`을 받고(없으면 `invalid_scope`), 로그인마다 동의 화면이 뜬다. 표시는 만들 때만 정한다(admin 읽기 전용, DCR·CIMD에는 켤 수 없다). 기본은 대표만(일반 사용자를 받으려면 사이트 리소스에 잇는다, 아래 「새 사이트 붙이기」). 감사 `client.created`(kind=public, login_info). 끄기는 admin 「비활성」. 예: `manage clients create-public --name "내 프로그램" --redirect-uri http://127.0.0.1:8090/auth/callback --login-info` |
+| PC 프로그램(loopback) 공개 클라이언트 만들기(#102, ADR 0007) | `manage clients create-public --name <이름> --redirect-uri http://127.0.0.1:<포트>/<경로> [--redirect-uri …] --site-resource <URL> [--login-info]` | 한 PC에 깔려 loopback에서 도는 프로그램용. 시크릿 없음·PKCE S256·`token_endpoint_auth_method=none`. redirect는 `127.0.0.1`·`[::1]`의 http, 포트를 꼭 적고 **포트까지 정확히 일치**(`localhost`·https는 종료 코드 1). `--login-info`면 `openid`·`profile`·`email`을 받고(없으면 `invalid_scope`), 로그인마다 동의 화면이 뜬다. 표시는 만들 때만 정한다(admin 읽기 전용, DCR·CIMD에는 켤 수 없다). `--site-resource`는 필수다(아래 「새 사이트 붙이기」). 일반 사용자는 그 리소스를 열었을 때만 받는다. 감사 `client.created`(kind=public, login_info, site_resource). 끄기는 admin 「비활성」. 예: `manage clients create-public --name "내 프로그램" --redirect-uri http://127.0.0.1:8090/auth/callback --site-resource "<사이트용 리소스 URL>" --login-info` |
 | 앱 로그아웃 뒤 돌아갈 주소 등록(#225, ADR 0008) | `manage clients logout-uris --client-id=<id> --uri https://<앱>/<경로> [--uri …]`(주면 전부 바뀐다) / `--clear`(비움), 또는 admin 클라이언트 변경 화면 「로그아웃 후 돌아갈 URI」(JSON 목록) | 앱이 `post_logout_redirect_uri`로 보낼 값과 **글자 그대로**(끝 슬래시 포함) 같아야 한다. 기밀 클라이언트는 https만, 공개는 https 또는 loopback http. 등록 안 된 주소는 로그인 화면에서 끝난다. 감사 `client.logout_uris_changed`. 앱은 `end_session_endpoint`(discovery)로 `id_token_hint`(받아 둔 ID 토큰)·`client_id`·`post_logout_redirect_uri`·`state`를 GET/POST로 보낸다 |
 | 클라이언트 목록 | `manage clients list` | `client_id  kind  registered_via  active|inactive  name  redirect_uris  webhook=…[  login_info=on][  site_resource=<URL>][  logout_uris=…]` (기계 클라이언트는 redirect_uris 자리에 `resource=<URL> scope=<스코프…>`) |
 | 리소스의 일반 사용자 허용 켜기·보기·내리기(#231) | 켜기 `manage resources member-access --resource <url> --access all_apps`, 보기 `manage resources list`, 내리기 `manage resources member-access --resource <url> --access closed`, 또는 admin 리소스 변경 화면 「일반 사용자 허용」 | 값: `closed` 닫힘(기본) — 일반 사용자에게 열지 않음, `our_sites` 우리 사이트만 — 관리자가 등록한 클라이언트로만, `all_apps` 모든 AI 앱까지 — 스스로 등록한 AI 앱(DCR·CIMD)도 연 스코프를 받음. 관리자가 등록한 클라이언트는 사이트 리소스가 「우리 사이트만」 이상이고 요청한 리소스도 그럴 때 받는다(로그인 정보용 내부 리소스로 로그인하면 사이트 리소스의 값만 본다). 내리면 그 값으로 이어진 연결은 다음 갱신부터 `invalid_grant`. 로그인 정보용 내부 리소스는 열 수 없다(종료 코드 1). `list`는 `리소스 URL  기계 토큰 알고리즘  값`(탭 구분). 감사 `resource.member_access_changed`(새 값·옛 값) |
-| 클라이언트를 사이트 리소스에 잇기·풀기·보기(#235) | 잇기 `manage clients site-resource --client-id=<id> --resource <리소스 URL>`, 풀기 `manage clients site-resource --client-id=<id> --clear`, 보기 `manage clients list`(`site_resource=<URL>`), 만들 때 `create-confidential … --site-resource <URL>`·`create-public … --site-resource <URL>`, 또는 admin 클라이언트 변경 화면 「사이트 리소스」 | 사이트 리소스는 그 클라이언트가 사람을 로그인시키는 사이트의 리소스다. **이어져 있지 않으면 일반 사용자를 받지 않는다.** 이음을 풀거나 리소스의 값을 내리면 다음 갱신부터 `invalid_grant`. 관리자가 등록한 기밀·공개 클라이언트에만 하나를 잇는다(기계·DCR·CIMD 클라이언트와 로그인 정보용 내부 리소스는 거절, 종료 코드 1). 이어진 리소스는 지울 수 없다. 어느 클라이언트를 어디에 이을지는 운영자가 정해 하나씩 넣는다. **대표만 쓰는 사이트의 클라이언트는 AI 앱과 함께 쓰는 리소스에 잇지 않는다. 사이트용 리소스를 따로 만들어 닫힘으로 두고 거기에 잇는다.** 함께 쓰는 리소스에 이으면 그 리소스를 일반 사용자에게 열 때 이 사이트의 로그인도 함께 열린다. 감사 `client.site_resource_changed`(새 값·옛 값, 바뀔 때만) |
+| 클라이언트의 사이트 리소스 정하기·바꾸기·보기(#235) | 정하기 `create-confidential … --site-resource <URL>`·`create-public … --site-resource <URL>`(필수), 바꾸기 `manage clients site-resource --client-id=<id> --resource <리소스 URL>`, 보기 `manage clients list`(`site_resource=<URL>`), 또는 admin 클라이언트 추가·변경 화면 「사이트 리소스」 | 사이트 리소스는 그 클라이언트가 사람을 로그인시키는 사이트의 리소스다. 관리자가 등록한 기밀·공개 클라이언트는 만들 때 반드시 정하고, **다른 리소스로 바꿀 수만 있고 비울 수 없다**(비활성이어도). 전에 만들어져 비어 있는 비활성 클라이언트는 다른 칸을 고칠 수 있고, 활성으로 돌리려면 이어야 한다. 리소스의 값을 내리면 다음 갱신부터 `invalid_grant`. 기밀·공개 클라이언트에 하나만 잇는다(기계·DCR·CIMD 클라이언트와 로그인 정보용 내부 리소스는 거절, 종료 코드 1). 이어진 리소스는 지울 수 없다. 어느 클라이언트를 어디에 이을지는 운영자가 정해 하나씩 넣는다. **대표만 쓰는 사이트의 클라이언트는 AI 앱과 함께 쓰는 리소스에 잇지 않는다. 사이트용 리소스를 따로 만들어 닫힘으로 두고 거기에 잇는다.** 함께 쓰는 리소스에 이으면 그 리소스를 일반 사용자에게 열 때 이 사이트의 로그인도 함께 열린다. 감사는 만들 때 `client.created`(`site_resource`), 바꿀 때 `client.site_resource_changed`(새 값·옛 값) |
 | 스코프의 일반 사용자 허용 켜기·끄기(#47) | `manage scopes members --resource <url> --name <scope> --allow` / `--deny`, 또는 admin 리소스 변경 화면의 스코프 줄 「일반 사용자 허용」 | 기본 꺼짐. 켜진 스코프는 그 리소스를 요청한 일반 사용자도 받는다(리소스 기준 — 다른 리소스의 같은 이름은 상관없다). `admin`·`editor`는 켤 수 없다(종료 코드 1). **「모든 AI 앱까지」인 리소스의 스코프를 여는 일은 곧 모든 AI 앱(DCR·CIMD)에 여는 일이다** — 앱마다 켜는 표시 없이 받는다(#231). 막으려면 리소스의 값을 내리거나 스코프를 닫거나(`--deny`, 다음 갱신부터 `invalid_grant`) 클라이언트를 비활성으로 둔다(아래 「클라이언트 폐기」). 감사 `scope.members_changed`. Flow MCP: `manage scopes members --resource https://flow.sandcorp.co.kr/mcp --name flow.read --allow`, 같은 식으로 `--name flow.write` |
 | 스코프 목록 | `manage scopes list [--resource <url>]` | `리소스 URL  스코프  members=on|off`(탭 구분) |
 | 클라이언트 폐기 | admin → 클라이언트(`/<admin>/oauth/client/`) → 고르고 action 「선택한 클라이언트 폐기(비활성)」 | 이후 인가·토큰 요청이 거부된다 |
@@ -165,7 +168,7 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 | 동의 폐기 | admin → 동의(`/<admin>/oauth/consent/`) → action 「선택한 동의 폐기(리프레시 토큰 패밀리도 폐기)」 | 다음 인가 때 동의 화면이 다시 뜬다. loopback 주소로 코드를 받는 DCR·CIMD 앱은 RFC 8252 §8.6에 맞춰 폐기와 상관없이 인가 때마다 뜬다(#234) |
 | 리프레시 토큰 패밀리 폐기 | admin → 리프레시 토큰 패밀리(`/<admin>/oauth/refreshtokenfamily/`) → action 「선택한 패밀리 폐기」 | 그 패밀리의 리프레시 토큰이 모두 무효. 이미 나간 액세스 토큰은 만료(10분)까지 산다 |
 | 대표 이메일·이름(OIDC) | `manage owner set-email --email <주소>` · `manage owner set-name --name <이름>` | ID 토큰·userinfo의 `email`(+`email_verified`)·`name`. 비우면 클레임이 빠진다. oauth2-proxy는 email이 없으면 로그인을 막으므로 forward auth 전에 넣는다 |
-| 자원·스코프 추가 | admin → 자원(`/<admin>/oauth/resource/`) | 스코프는 자원 변경 화면 아래 인라인 |
+| 자원·스코프 추가 | 자원 `manage resources create --name <이름> --url <URL>` 또는 admin → 자원(`/<admin>/oauth/resource/`), 스코프는 자원 변경 화면 아래 인라인 | 명령은 admin 추가 화면과 같은 검사를 하고 「닫힘」으로 만든다. 이미 있는 URL이면 아무것도 바꾸지 않고 종료 코드 1. 감사 `resource.created`(명령) |
 | 약관 새 버전 등록 | `manage terms add --kind terms|privacy --doc-version <이름> --effective YYYY-MM-DD --url <공개 주소>` 또는 admin → 약관 문서(`/<admin>/accounts/termsdocument/`) 「추가」 | 시행일이 되면 그 버전이 현재 버전이 되고, 아직 동의하지 않은 일반 사용자는 다음 로그인·`/authorize`에서 동의 화면을 본다(그 전까지 `/token`·리프레시도 `invalid_grant`). 등록한 버전은 고치거나 지울 수 없다. 감사 `terms.registered`. 10절 |
 | 웹훅 등록·비밀 재발급 | `manage clients webhook --client-id=<id> --url https://…`(처음이면 비밀도 발급) / `--rotate-secret` / `--remove`, 또는 admin 클라이언트 변경 화면 「웹훅 URL」·「웹훅 비밀 재발급」 | 탈퇴한 일반 사용자를 알리는 `user.deleted`를 받을 주소. 비밀은 한 번만 출력된다(DB엔 봉인된 값). 감사 `client.webhook_changed`. 11절 |
 | 웹훅 전송·대기열 보기 | `manage webhooks deliver` / `manage webhooks list` / `manage webhooks rollback-export [--include-dead] [--dry-run]` | cron 5분마다(11절). 새 전송은 키트 Outbox(`auth.webhook`)이고 `deliver`가 옛 표 한 번 + 워커 한 바퀴를 돈다. `list`는 아직 못 보낸 것(옛 표 `legacy`·Outbox `outbox`)과 포기한 것(`gave_up`·`dead`·`unknown`)을 보인다. `rollback-export`는 코드를 되돌릴 때만(11절) |
@@ -175,15 +178,19 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 
 `<admin>`은 `DJANGO_ADMIN_PATH` 값. admin은 이 서비스 로그인(비밀번호 + TOTP)을 거친다. `client_id`는 `-`로 시작할 수 있으므로 명령에는 `--client-id=<id>`처럼 `=`로 붙여 쓴다(띄우면 옵션으로 읽혀 「expected one argument」).
 
-### 새 사이트 붙이기(일반 사용자를 받는 사이트)
+### 새 사이트 붙이기
 
-1. 약관 문서의 시행 중인 버전이 있는지 본다(`manage terms list`, 10절).
-2. 사이트의 리소스를 admin에서 더하고(이미 있으면 그대로), 일반 사용자에게 줄 스코프를 연다(`manage scopes members --resource <URL> --name <스코프> --allow`). 로그인 정보만 쓰는 사이트는 여는 스코프가 없어도 된다.
-3. `manage resources member-access --resource <URL> --access our_sites`(AI 앱에도 열 것이면 `all_apps`).
-4. 클라이언트를 만들며 잇거나(`manage clients create-confidential … --site-resource <URL>`), 만든 뒤에 잇는다(`manage clients site-resource --client-id=<id> --resource <URL>`).
-5. 사이트가 다른 리소스의 토큰도 요청하면 그 리소스도 3과 같이 연다.
+```sh
+# 1) 리소스 만들기(닫힘으로 시작한다)
+docker exec -it sandcorp-auth-web-1 python manage.py resources create --name "<사이트 이름>" --url "<사이트 리소스 URL>"
+# 2) 클라이언트를 만들며 잇기(출력의 client_id·client_secret을 사이트 설정에 넣는다)
+docker exec -it sandcorp-auth-web-1 python manage.py clients create-confidential --name "<사이트 이름>" --redirect-uri https://shop.example.com/auth/callback --site-resource "<사이트 리소스 URL>"
+# 3) 일반 사용자를 받는 사이트만: 「우리 사이트만」으로 올리기
+docker exec -it sandcorp-auth-web-1 python manage.py resources member-access --resource "<사이트 리소스 URL>" --access our_sites
+```
 
-대표만 쓰는 사이트의 클라이언트는 AI 앱과 함께 쓰는 리소스에 잇지 않는다. 사이트용 리소스를 따로 만들어 닫힘으로 두고 거기에 잇는다(스코프를 열지 않고 3·5는 하지 않는다).
+- 일반 사용자를 받으면: 약관 문서의 시행 중인 버전이 있어야 한다(`manage terms list`, 10절). 사이트가 로그인 정보 밖의 스코프를 주면 그 스코프를 연다(`manage scopes members --resource <URL> --name <스코프> --allow`). AI 앱에도 열 것이면 `all_apps`로 올린다. 사이트가 다른 리소스의 토큰도 요청하면 그 리소스도 올린다.
+- 대표만 쓰는 사이트: 3을 하지 않는다. AI 앱과 함께 쓰는 리소스에 잇지 않는다.
 
 ### 이전 이미지로 되돌리기(일반 사용자 판정)
 
@@ -205,10 +212,11 @@ admin → 감사 사건(`/<admin>/audit/auditevent/`). 읽기 전용(추가·수
 | `login.totp_enrolled` | TOTP 처음 등록 |
 | `logout` | 로그아웃(앱에서 온 것이면 `client_id`가 있다, #225) |
 | `client.logout_uris_changed` | 로그아웃 뒤 돌아갈 주소 등록·변경·비움 |
-| `client.site_resource_changed` | 사이트 리소스를 잇거나 풀거나 바꿈(새 값·옛 값) |
+| `client.site_resource_changed` | 사이트 리소스를 바꿈(새 값·옛 값) |
+| `resource.created` | `resources create`로 리소스를 만듦 |
 | `client.registered` | DCR(`POST /register`)로 공개 클라이언트 등록 |
 | `client.cimd_rejected` | CIMD 문서를 거부(가져오기 실패·규칙 위반) |
-| `client.created` | 기밀 클라이언트 생성(명령·admin) |
+| `client.created` | 클라이언트 생성(명령·admin). 사람 로그인 클라이언트는 상세에 `site_resource` |
 | `client.secret_rotated` | 기밀 클라이언트 시크릿 재발급 |
 | `consent.granted` / `consent.denied` | 동의 화면에서 허락 / 거부 |
 | `consent.revoked` | 동의 폐기(admin, 또는 새 동의가 대체) |
@@ -265,9 +273,12 @@ sandcorp-auth는 OpenID Connect 제공자이기도 하다(discovery `/.well-know
 2. 기밀 클라이언트를 만든다. 출력의 `client_id`·`client_secret`을 바로 oauth2-proxy env에 넣는다(시크릿은 한 번만 보인다).
 
    ```bash
+   docker exec -it sandcorp-auth-web-1 python manage.py resources create \
+     --name "oauth2-proxy app.sandcorp.co.kr" --url "<사이트용 리소스 URL>"
    docker exec -it sandcorp-auth-web-1 python manage.py clients create-confidential \
      --name "oauth2-proxy app.sandcorp.co.kr" \
-     --redirect-uri https://app.sandcorp.co.kr/oauth2/callback
+     --redirect-uri https://app.sandcorp.co.kr/oauth2/callback \
+     --site-resource "<사이트용 리소스 URL>"
    ```
 
 3. oracle에서 oauth2-proxy를 host network의 `127.0.0.1:3000`에 띄운다(compose 조각, 이미지 태그는 고정):
@@ -379,7 +390,8 @@ make prod-local                      # = COMPOSE_PROJECT_NAME=sandcorp-auth-loca
 X="docker compose -p sandcorp-auth-local -f docker-compose.prod.yml exec web python manage.py"
 $X signing_keys create
 $X owner create --username farrar142 --password '<12자 이상>'
-$X clients create-confidential --name 시험 --redirect-uri https://example.com/cb
+$X resources create --name 시험 --url https://example.com/site
+$X clients create-confidential --name 시험 --redirect-uri https://example.com/cb --site-resource https://example.com/site
 curl -s http://127.0.0.1:18093/.well-known/oauth-authorization-server   # issuer = http://127.0.0.1:18093
 # 브라우저로 http://127.0.0.1:18093/login (127.0.0.1은 브라우저가 안전한 출처로 보므로 Secure 쿠키가 http에서도 붙는다)
 # 워커 확인(#170): worker가 healthy이고 /readyz가 200이며 Outbox를 비우는지

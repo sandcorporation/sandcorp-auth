@@ -17,15 +17,17 @@ from django.test import Client
 from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import SigningKey
-from services.confidential_clients import create_confidential_client
 from tests.conftest import (
     NEWS,
     OWNER_USERNAME,
     PORTFOLIO,
+    TEST_SITE,
     TOKEN_FIELDS,
     FrozenClock,
+    a_site_resource,
     authorize_query,
     obtain_authorization_code,
+    unlinked_confidential_client,
     use_https,
 )
 from tests.reference_validator import JwksCache, validate_access_token
@@ -51,14 +53,14 @@ def owner_client(logged_in_client: Client, signing_key: SigningKey) -> Client:
 def portfolio_site_client(db: None) -> ConfidentialClient:
     """The portfolio site's admin login client (trailing slash in its callback), and its
     secret."""
-    issued = create_confidential_client("sandcorp.co.kr 관리", [PORTFOLIO_CALLBACK], actor="test")
+    issued = unlinked_confidential_client("sandcorp.co.kr 관리", [PORTFOLIO_CALLBACK], actor="test")
     return issued.client, issued.secret
 
 
 @pytest.fixture
 def news_site_client(db: None) -> ConfidentialClient:
     """The news site's admin login client (no trailing slash), and its secret."""
-    issued = create_confidential_client("뉴스 관리", [NEWS_CALLBACK], actor="test")
+    issued = unlinked_confidential_client("뉴스 관리", [NEWS_CALLBACK], actor="test")
     return issued.client, issued.secret
 
 
@@ -297,6 +299,8 @@ def test_create_command_shows_the_secret_once_and_stores_a_hash(db: None) -> Non
         "뉴스 관리",
         "--redirect-uri",
         NEWS_CALLBACK,
+        "--site-resource",
+        a_site_resource().url,
         stdout=out,
     )
 
@@ -311,7 +315,11 @@ def test_create_command_shows_the_secret_once_and_stores_a_hash(db: None) -> Non
     assert secret not in created.secret_hash
     assert check_password(secret, created.secret_hash)
     event = AuditEvent.objects.get(kind="client.created")
-    assert event.detail == {"client_id": created.client_id, "name": "뉴스 관리"}
+    assert event.detail == {
+        "client_id": created.client_id,
+        "name": "뉴스 관리",
+        "site_resource": TEST_SITE,
+    }
 
     listing = io.StringIO()
     call_command("clients", "list", stdout=listing)
@@ -331,6 +339,8 @@ def test_create_command_accepts_only_https_redirect_uris(db: None, uri: str) -> 
             "x",
             "--redirect-uri",
             uri,
+            "--site-resource",
+            a_site_resource().url,
             stdout=io.StringIO(),
         )
     assert not OAuthClient.objects.exists()
@@ -344,7 +354,11 @@ def test_admin_adds_a_confidential_client_and_shows_the_secret_once(
 ) -> None:
     response = owner_client.post(
         ADMIN_CLIENTS + "add/",
-        {"name": "sandcorp.co.kr 관리", "redirect_uris_text": PORTFOLIO_CALLBACK + "\n"},
+        {
+            "name": "sandcorp.co.kr 관리",
+            "redirect_uris_text": PORTFOLIO_CALLBACK + "\n",
+            "site_resource": a_site_resource().pk,
+        },
         follow=True,
     )
 
@@ -380,7 +394,11 @@ def test_admin_adds_a_confidential_client_and_shows_the_secret_once(
 def test_admin_add_form_rejects_http_redirect_uris(owner_client: Client) -> None:
     response = owner_client.post(
         ADMIN_CLIENTS + "add/",
-        {"name": "x", "redirect_uris_text": "http://sandcorp.co.kr/cb"},
+        {
+            "name": "x",
+            "redirect_uris_text": "http://sandcorp.co.kr/cb",
+            "site_resource": a_site_resource().pk,
+        },
     )
 
     assert response.status_code == 200
@@ -462,6 +480,8 @@ def test_admin_change_form_checks_the_webhook_url(
     """The same rule as `set_webhook` (https, port 443, a URL the outbound gate accepts), shown as
     a form error — not a server error."""
     site, _ = portfolio_site_client
+    linked = a_site_resource()  # an active client keeps a site resource (#244)
+    OAuthClient.objects.filter(pk=site.pk).update(site_resource=linked)
     change = f"{ADMIN_CLIENTS}{site.pk}/change/"
 
     def post(url: str) -> TestResponse:
@@ -472,6 +492,7 @@ def test_admin_change_form_checks_the_webhook_url(
                 "redirect_uris": json.dumps(site.redirect_uris),
                 "webhook_url": url,
                 "active": "on",
+                "site_resource": linked.pk,
             },
         )
 

@@ -20,7 +20,7 @@ from oauth.models import Client as OAuthClient
 from services.clients import find_client
 from services.confidential_clients import create_confidential_client
 from services.public_clients import create_public_client
-from tests.conftest import CIMD_URL, FakeHttp, cimd_document, register
+from tests.conftest import CIMD_URL, FakeHttp, a_site_resource, cimd_document, register
 
 pytestmark = pytest.mark.django_db
 
@@ -34,6 +34,12 @@ CREATE = [
     ["create-confidential", "--name=Shop admin", f"--redirect-uri={CALLBACK}"],
     ["create-public", "--name=Shop desktop", f"--redirect-uri={LOOPBACK}"],
 ]
+
+
+def confidential_client() -> OAuthClient:
+    return create_confidential_client(
+        "Shop admin", [CALLBACK], site_resource=a_site_resource(), actor="test"
+    ).client
 
 
 def column_values() -> dict[str, int]:
@@ -54,13 +60,14 @@ def test_the_clients_command_has_no_members_action() -> None:
 
 @pytest.mark.parametrize("create", CREATE)
 def test_the_create_commands_take_no_allow_members(create: list[str]) -> None:
+    site = f"--site-resource={a_site_resource().url}"
     with pytest.raises(CommandError, match="--allow-members"):
-        call_command("clients", *create, "--allow-members")
+        call_command("clients", *create, site, "--allow-members")
     assert not OAuthClient.objects.exists()
 
 
 def test_the_client_list_says_nothing_of_the_mark() -> None:
-    create_confidential_client("Shop admin", [CALLBACK], actor="test")
+    confidential_client()
     out = io.StringIO()
     call_command("clients", "list", stdout=out)
     assert "Shop admin" in out.getvalue()
@@ -68,7 +75,7 @@ def test_the_client_list_says_nothing_of_the_mark() -> None:
 
 
 def test_the_admin_shows_no_mark(logged_in_client: Client) -> None:
-    app = create_confidential_client("Shop admin", [CALLBACK], actor="test").client
+    app = confidential_client()
     changelist = logged_in_client.get(ADMIN_CLIENTS).content.decode()
     change = logged_in_client.get(f"{ADMIN_CLIENTS}{app.pk}/change/").content.decode()
     for page in (changelist, change):
@@ -99,8 +106,14 @@ def test_new_clients_of_every_way_in_leave_the_kept_column_off(
     assert status == 201, dcr
     fake_http.put_json(CIMD_URL, cimd_document(CIMD_URL))
     assert find_client(CIMD_URL) is not None
-    confidential = create_confidential_client("Shop admin", [CALLBACK], actor="test").client
-    public = create_public_client("Shop desktop", [LOOPBACK], login_info=False, actor="test")
+    confidential = confidential_client()
+    public = create_public_client(
+        "Shop desktop",
+        [LOOPBACK],
+        login_info=False,
+        site_resource=a_site_resource(),
+        actor="test",
+    )
 
     assert column_values() == {
         dcr["client_id"]: 0,
@@ -120,7 +133,7 @@ def release_b() -> Apps:
 
 
 def test_the_previous_release_reads_and_writes_this_releases_clients(release_b: Apps) -> None:
-    ours = create_confidential_client("Shop admin", [CALLBACK], actor="test").client
+    ours = confidential_client()
     old_client = release_b.get_model("oauth", "Client")
 
     seen = old_client.objects.get(pk=ours.pk)  # it selects the kept column

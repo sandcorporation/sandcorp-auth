@@ -2,7 +2,6 @@ from argparse import ArgumentParser
 from typing import NoReturn
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
-from django.db import transaction
 
 from oauth.models import Client, Resource
 from services.confidential_clients import (
@@ -24,7 +23,8 @@ from services.webhooks import InvalidWebhookUrl, set_webhook
 ACTOR = "manage.py clients"
 CLIENT_ID_DASH_HINT = "`-`로 시작하는 client_id는 --client-id=<id> 꼴로 붙여 쓴다"
 SITE_RESOURCE_HELP = (
-    "사이트 리소스(이 클라이언트가 사람을 로그인시키는 사이트의 리소스 URL). "
+    "사이트 리소스(이 클라이언트가 사람을 로그인시키는 사이트의 리소스 URL, "
+    "`resources create`로 먼저 만든다). "
     "그 리소스의 「일반 사용자 허용」이 「우리 사이트만」 이상일 때 일반 사용자를 받는다. "
     f"{OWNER_ONLY_WARNING}"
 )
@@ -46,7 +46,7 @@ class Command(BaseCommand):
         "create-public(한 PC의 loopback에서 도는 프로그램용 공개 클라이언트, ADR 0007), "
         "create-machine(client_credentials로 토큰을 받는 기계 클라이언트), "
         "rotate-secret, "
-        "site-resource(사이트 리소스 잇기·풀기, #235), "
+        "site-resource(사이트 리소스 바꾸기), "
         "webhook(user.deleted 웹훅 주소·서명 비밀), "
         "logout-uris(앱에서 로그아웃한 뒤 돌아갈 주소), list. "
         "시크릿 원문은 발급할 때 한 번만 출력한다."
@@ -63,7 +63,7 @@ class Command(BaseCommand):
             required=True,
             help="https만, 정확 일치(끝 슬래시 포함). 여러 번 줄 수 있다",
         )
-        create.add_argument("--site-resource", help=SITE_RESOURCE_HELP)
+        create.add_argument("--site-resource", required=True, help=SITE_RESOURCE_HELP)
         public = actions.add_parser(
             "create-public",
             help="공개 클라이언트를 만든다(PC의 loopback에서 도는 프로그램, 시크릿 없음·PKCE)",
@@ -82,17 +82,17 @@ class Command(BaseCommand):
             action="store_true",
             help="openid·profile·email 스코프를 준다(로그인할 때마다 동의 화면). 기본은 끔",
         )
-        public.add_argument("--site-resource", help=SITE_RESOURCE_HELP)
+        public.add_argument("--site-resource", required=True, help=SITE_RESOURCE_HELP)
         site = actions.add_parser(
             "site-resource",
-            help="클라이언트를 사이트 리소스에 잇거나 푼다(#235)",
+            help="클라이언트의 사이트 리소스를 바꾼다(비어 있던 것은 잇는다)",
             description=f"{SITE_RESOURCE_HELP} 관리자가 등록한 기밀·공개 클라이언트에만 "
             "하나를 잇는다. 로그인 정보용 내부 리소스에는 잇지 못한다. 보기는 `clients list`.",
         )
         site.add_argument("--client-id", required=True)
-        link = site.add_mutually_exclusive_group(required=True)
-        link.add_argument("--resource", help="이을 리소스 URL(이미 이어져 있으면 바꾼다)")
-        link.add_argument("--clear", action="store_true", help="이음을 푼다")
+        site.add_argument(
+            "--resource", required=True, help="이을 리소스 URL(이미 이어져 있으면 바꾼다)"
+        )
         machine = actions.add_parser(
             "create-machine",
             help="기계 클라이언트를 만든다(사람 없이 client_credentials로 토큰을 받는다)",
@@ -147,13 +147,13 @@ class Command(BaseCommand):
             assert isinstance(uris, list)
             site = self._site_resource(options["site_resource"])
             try:
-                with transaction.atomic():
-                    issued = create_confidential_client(
-                        str(options["name"]), [str(uri) for uri in uris], actor=ACTOR
-                    )
-                    if site is not None:
-                        set_site_resource(issued.client, site, actor=ACTOR)
-            except (InvalidRedirectUri, ValueError) as error:
+                issued = create_confidential_client(
+                    str(options["name"]),
+                    [str(uri) for uri in uris],
+                    site_resource=site,
+                    actor=ACTOR,
+                )
+            except ValueError as error:
                 raise CommandError(str(error), returncode=1) from None
             self._print_secret("기밀 클라이언트를 만들었습니다.", issued.client, issued.secret)
         elif action == "create-public":
@@ -161,16 +161,14 @@ class Command(BaseCommand):
             assert isinstance(uris, list)
             site = self._site_resource(options["site_resource"])
             try:
-                with transaction.atomic():
-                    created = create_public_client(
-                        str(options["name"]),
-                        [str(uri) for uri in uris],
-                        login_info=bool(options["login_info"]),
-                        actor=ACTOR,
-                    )
-                    if site is not None:
-                        set_site_resource(created, site, actor=ACTOR)
-            except (InvalidRedirectUri, ValueError) as error:
+                created = create_public_client(
+                    str(options["name"]),
+                    [str(uri) for uri in uris],
+                    login_info=bool(options["login_info"]),
+                    site_resource=site,
+                    actor=ACTOR,
+                )
+            except ValueError as error:
                 raise CommandError(str(error), returncode=1) from None
             self.stdout.write(
                 "공개 클라이언트를 만들었습니다(시크릿 없음, PKCE S256, "
@@ -178,8 +176,8 @@ class Command(BaseCommand):
                 f"name: {created.name}\n"
                 f"client_id: {created.client_id}\n"
                 f"redirect_uris: {' '.join(created.redirect_uris)}\n"
-                f"login_info: {'on' if created.allows_login_info else 'off'}"
-                + ("" if site is None else f"\nsite_resource: {site.url}")
+                f"login_info: {'on' if created.allows_login_info else 'off'}\n"
+                f"site_resource: {site.url}"
             )
         elif action == "create-machine":
             scopes = options["scopes"]
@@ -242,10 +240,8 @@ class Command(BaseCommand):
                     )
                 )
 
-    def _site_resource(self, url: object) -> Resource | None:
-        """The resource to link to, checked before anything is written; None without `url`."""
-        if url is None:
-            return None
+    def _site_resource(self, url: object) -> Resource:
+        """The resource to link to, checked before anything is written."""
         try:
             return linkable_resource(str(url))
         except SiteResourceRefused as error:
@@ -256,14 +252,11 @@ class Command(BaseCommand):
         found = Client.objects.filter(client_id=client_id).first() if client_id.isascii() else None
         if found is None:
             raise CommandError(f"클라이언트가 없습니다: {client_id}", returncode=1)
-        resource = None if options["clear"] else self._site_resource(options["resource"])
+        resource = self._site_resource(options["resource"])
         try:
             set_site_resource(found, resource, actor=ACTOR)
         except SiteResourceRefused as error:
             raise CommandError(str(error), returncode=1) from None
-        if resource is None:
-            self.stdout.write(f"{found.name}({found.client_id})의 사이트 리소스를 비웠습니다.")
-            return
         self.stdout.write(f"{found.name}({found.client_id})의 사이트 리소스: {resource.url}")
 
     def _logout_uris(self, options: dict[str, object]) -> None:

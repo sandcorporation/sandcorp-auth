@@ -16,7 +16,7 @@ from django.utils import timezone
 from adapters.randomness import set_randomness
 from oauth.models import Client as OAuthClient
 from services.signing import b64url, new_client_id
-from tests.conftest import RecordingRandomness
+from tests.conftest import RecordingRandomness, a_site_resource
 
 DASH_BYTES = b"\xf8" * 16  # b64url starts with "-"
 
@@ -66,6 +66,8 @@ def test_created_client_takes_the_spaced_option(dash_first: DashFirst) -> None:
         "사이트",
         "--redirect-uri",
         "https://site.example/cb",
+        "--site-resource",
+        a_site_resource().url,
         stdout=out,
     )
     found = re.search(r"client_id: (\S+)", out.getvalue())

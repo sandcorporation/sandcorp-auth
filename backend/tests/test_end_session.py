@@ -28,20 +28,21 @@ from core.observability import FILTERED, _scrub_query
 from oauth.models import Client as OAuthClient
 from oauth.models import Consent, SigningKey
 from oauth.server import authorization_server_metadata
-from services.confidential_clients import create_confidential_client
 from services.oidc import issue_id_token
 from services.post_logout_uris import set_post_logout_redirect_uris
-from services.public_clients import create_public_client
 from services.signing import active_signing_key, rotate_signing_key
 from services.step_up import PASSKEY_AUTH_KEY, STRONG_AUTH_KEY
 from tests.conftest import (
     OWNER_PASSWORD,
     OWNER_USERNAME,
     FrozenClock,
+    a_site_resource,
     authorize_query,
     make_member,
     obtain_tokens,
     refresh,
+    unlinked_confidential_client,
+    unlinked_public_client,
     use_https,
 )
 
@@ -59,7 +60,7 @@ FLOW_KEYS = [NEXT_KEY, PENDING_APP_KEY, PENDING_SOCIAL_KEY, PENDING_SIGNUP_KEY, 
 @pytest.fixture
 def app(signing_key: SigningKey) -> OAuthClient:
     """A confidential app with one registered address to come back to."""
-    issued = create_confidential_client("앱", [APP_CALLBACK], actor="test")
+    issued = unlinked_confidential_client("앱", [APP_CALLBACK], actor="test")
     set_post_logout_redirect_uris(issued.client, [BACK], actor="test")
     issued.client.refresh_from_db()
     return issued.client
@@ -67,7 +68,7 @@ def app(signing_key: SigningKey) -> OAuthClient:
 
 @pytest.fixture
 def other_app(signing_key: SigningKey) -> OAuthClient:
-    issued = create_confidential_client("다른 앱", ["https://other.example.com/cb"], actor="test")
+    issued = unlinked_confidential_client("다른 앱", ["https://other.example.com/cb"], actor="test")
     return issued.client
 
 
@@ -783,7 +784,7 @@ def test_the_command_needs_an_address_or_clear_and_a_known_client(app: OAuthClie
 
 
 def test_a_loopback_public_client_may_use_http_on_loopback(db: None) -> None:
-    public = create_public_client("PC", ["http://127.0.0.1:9/cb"], login_info=False, actor="test")
+    public = unlinked_public_client("PC", ["http://127.0.0.1:9/cb"], login_info=False, actor="test")
 
     call_command(
         "clients",
@@ -808,6 +809,8 @@ def test_the_admin_form_edits_the_addresses(
     logged_in_client: Client, app: OAuthClient, signing_key: SigningKey
 ) -> None:
     change = f"{ADMIN_CLIENTS}{app.pk}/change/"
+    linked = a_site_resource()  # an active client keeps a site resource (#244)
+    OAuthClient.objects.filter(pk=app.pk).update(site_resource=linked)
 
     def post(uris: str) -> TestResponse:
         return logged_in_client.post(
@@ -817,6 +820,7 @@ def test_the_admin_form_edits_the_addresses(
                 "redirect_uris": f'["{APP_CALLBACK}"]',
                 "post_logout_redirect_uris": uris,
                 "active": "on",
+                "site_resource": linked.pk,
             },
         )
 

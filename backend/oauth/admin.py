@@ -35,13 +35,13 @@ from services.members import (
     record_member_access_changed,
     record_scope_members_changed,
 )
-from services.oidc import USERINFO_RESOURCE
 from services.post_logout_uris import checked_post_logout_uris, record_logout_uris_changed
 from services.public_clients import public_redirect_uris
 from services.redirect_uris import valid_redirect_uri
 from services.site_resources import (
     SiteResourceRefused,
     check_site_resource_url,
+    linkable_resources,
     record_site_resource_changed,
     takes_site_resource,
 )
@@ -148,17 +148,30 @@ class ResourceAdmin(_ResourceAdmin):
 
 class ConfidentialClientAddForm(_ClientForm):
     """The admin add form: only confidential clients are added here (public ones come from
-    DCR/CIMD). Name and https redirect URIs, one per line; the rest is fixed by the service."""
+    DCR/CIMD). Name, https redirect URIs (one per line) and the site resource (#244); the rest is
+    fixed by the service."""
 
     redirect_uris_text = forms.CharField(
         label="리다이렉트 URI",
         widget=forms.Textarea(attrs={"rows": 3}),
         help_text="한 줄에 하나, https만. 정확히 일치해야 한다(끝 슬래시 포함).",
     )
+    site_resource = forms.ModelChoiceField(
+        label="사이트 리소스",
+        queryset=Resource.objects.none(),  # set per form
+        help_text=Client._meta.get_field("site_resource").help_text,
+        error_messages={"required": "사이트 리소스를 골라야 클라이언트를 만듭니다."},
+    )
 
     class Meta:
         model = Client
         fields = ["name"]
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401  # ModelForm's
+        super().__init__(*args, **kwargs)
+        site = self.fields["site_resource"]
+        assert isinstance(site, forms.ModelChoiceField)
+        site.queryset = linkable_resources()
 
     def clean_redirect_uris_text(self) -> list[str]:
         text = self.cleaned_data["redirect_uris_text"]
@@ -182,7 +195,24 @@ class ClientChangeForm(_ClientForm):
             self.fields["redirect_uris"].required = False
         site = self.fields.get("site_resource")
         if isinstance(site, forms.ModelChoiceField):  # not for a client that cannot be linked
-            site.queryset = Resource.objects.exclude(url=USERINFO_RESOURCE).order_by("url")
+            site.queryset = linkable_resources()
+            if self.instance.site_resource_id is not None:  # a link is changed, never cleared
+                site.required = True
+                site.error_messages["required"] = (
+                    "이어 둔 사이트 리소스는 비울 수 없습니다. 다른 리소스로만 바꿉니다."
+                )
+
+    def clean(self) -> dict[str, Any]:
+        """An active client the administrator made for people has a site resource (#244)."""
+        cleaned = super().clean() or {}
+        if (
+            "site_resource" in self.fields
+            and cleaned.get("active")
+            and cleaned.get("site_resource") is None
+            and not self.has_error("site_resource")
+        ):
+            self.add_error("site_resource", "사이트 리소스를 이어야 활성으로 둘 수 있습니다.")
+        return cleaned
 
     def clean_site_resource(self) -> Resource | None:
         resource: Resource | None = self.cleaned_data.get("site_resource")
@@ -301,14 +331,14 @@ class ClientAdmin(_ClientAdmin):
     ) -> type[forms.ModelForm[Client]]:
         if obj is None:
             kwargs["form"] = ConfidentialClientAddForm
-            kwargs["fields"] = ["name", "redirect_uris_text"]
+            kwargs["fields"] = ["name", "redirect_uris_text", "site_resource"]
         else:
             kwargs["form"] = ClientChangeForm
         return super().get_form(request, obj, change, **kwargs)
 
     def get_fieldsets(self, request: HttpRequest, obj: Client | None = None) -> _FieldsetSpec:
         if obj is None:
-            return [(None, {"fields": ["name", "redirect_uris_text"]})]
+            return [(None, {"fields": ["name", "redirect_uris_text", "site_resource"]})]
         return super().get_fieldsets(request, obj)
 
     def get_readonly_fields(self, request: HttpRequest, obj: Client | None = None) -> list[str]:
@@ -352,6 +382,7 @@ class ClientAdmin(_ClientAdmin):
         issued = create_confidential_client(
             obj.name,
             form.cleaned_data["redirect_uris_text"],
+            site_resource=form.cleaned_data["site_resource"],
             actor=request.user.get_username(),
             ip=client_ip(request),
         )

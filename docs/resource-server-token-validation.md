@@ -161,11 +161,12 @@ portfolio(`https://sandcorp.co.kr/.well-known/oauth-protected-resource`):
 각 사이트의 관리 화면 로그인은 사이트 자신이 **기밀 클라이언트**로서 Authorization Code 플로우를 돈다. 조율자가 사이트마다 기밀 클라이언트를 등록하고 `client_id`·`client_secret`·리다이렉트 URI를 사이트 설정에 넣는다. 시크릿은 발급할 때 **한 번만** 보이고 이 서비스에는 해시만 남는다 — 잃어버리면 다시 발급한다(옛 시크릿은 즉시 무효).
 
 ```sh
-cd backend && uv run python manage.py clients create-confidential --name "뉴스 관리" --redirect-uri https://news.sandcorp.co.kr/auth/callback
+cd backend && uv run python manage.py resources create --name "뉴스 관리 화면" --url "<사이트용 리소스 URL>"
+cd backend && uv run python manage.py clients create-confidential --name "뉴스 관리" --redirect-uri https://news.sandcorp.co.kr/auth/callback --site-resource "<사이트용 리소스 URL>"
 # 재발급: clients rotate-secret --client-id=<id>   목록: clients list
 ```
 
-admin(클라이언트 → 추가)에서도 만들 수 있다. 추가 폼은 기밀 클라이언트 전용(이름·리다이렉트 URI)이고, 저장 뒤 메시지로 시크릿을 한 번 보여 준다. 변경 화면의 「시크릿 재발급」 버튼도 같다.
+admin(클라이언트 → 추가)에서도 만들 수 있다. 추가 폼은 기밀 클라이언트 전용(이름·리다이렉트 URI·사이트 리소스)이고, 저장 뒤 메시지로 시크릿을 한 번 보여 준다. 변경 화면의 「시크릿 재발급」 버튼도 같다.
 
 ### 두 사이트의 값
 

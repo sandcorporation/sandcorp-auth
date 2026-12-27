@@ -4,13 +4,14 @@
 # 시험·빌드·이미지가 읽는 문서는 문서가 아니다:
 #   backend/**  — 시험 입력이거나 이미지에 COPY된다(Dockerfile `COPY backend/`, backend/*/README.md 포함)
 #   clients/**  — clients/python/README.md는 pyproject `readme`(빌드·uv sync가 읽는다)
-#   docs/resource-server-token-validation.md — backend/tests/test_withdrawal.py가 연다(예시 코드를 실행)
+#   docs/resource-server-token-validation.md — backend/tests/test_withdrawal.py·test_docs_client_commands.py가 연다(예시를 실행)
+#   docs/operations.md — backend/tests/test_docs_client_commands.py가 연다(클라이언트 만들기 예를 실행)
 set -euo pipefail
 
 is_doc() {
   case "$1" in
     backend/* | clients/*) return 1 ;;
-    docs/resource-server-token-validation.md) return 1 ;;
+    docs/resource-server-token-validation.md | docs/operations.md) return 1 ;;
     docs/* | *.md) return 0 ;;
     *) return 1 ;;
   esac

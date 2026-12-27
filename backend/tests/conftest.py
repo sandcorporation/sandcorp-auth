@@ -40,9 +40,11 @@ from adapters.webhook_http import set_webhook_http
 from oauth.models import Client as OAuthClient
 from oauth.models import Resource, Scope, SigningKey
 from services import signing
+from services.confidential_clients import IssuedClient, create_confidential_client
 from services.members import ExternalProfile, create_member
 from services.oidc import USERINFO_RESOURCE
 from services.owner import create_owner
+from services.public_clients import create_public_client
 from services.signing import RS256, create_signing_key
 from services.terms import agree_to_terms, current_documents
 from services.totp import current_code, enrollment_device
@@ -596,6 +598,49 @@ def take_members(app: OAuthClient) -> OAuthClient:
 def stop_taking_members(app: OAuthClient) -> None:
     """Unlink the site resource `take_members` set."""
     OAuthClient.objects.filter(pk=app.pk).update(site_resource=None)
+
+
+TEST_SITE = "https://site.example.com/api"
+
+
+def a_site_resource() -> Resource:
+    """A closed resource to make a client with, where the test is not about its site: creating a
+    client needs one (#244)."""
+    return Resource.objects.get_or_create(url=TEST_SITE, defaults={"name": "test site"})[0]
+
+
+def unlink_site(app: OAuthClient) -> None:
+    """Take the site resource off `app` behind the services' back: no command or screen can
+    (#244), but such a row is there from before."""
+    OAuthClient.objects.filter(pk=app.pk).update(site_resource=None)
+    app.site_resource = None
+
+
+def unlinked_confidential_client(
+    name: str, redirect_uris: list[str], *, actor: str = "test", ip: str = ""
+) -> IssuedClient:
+    """A confidential client with no site resource."""
+    issued = create_confidential_client(
+        name, redirect_uris, site_resource=a_site_resource(), actor=actor, ip=ip
+    )
+    unlink_site(issued.client)
+    return issued
+
+
+def unlinked_public_client(
+    name: str, redirect_uris: list[str], *, login_info: bool, actor: str = "test", ip: str = ""
+) -> OAuthClient:
+    """A public client with no site resource."""
+    app = create_public_client(
+        name,
+        redirect_uris,
+        login_info=login_info,
+        site_resource=a_site_resource(),
+        actor=actor,
+        ip=ip,
+    )
+    unlink_site(app)
+    return app
 
 
 def open_to_self_registered(url: str, *scopes: str) -> None:

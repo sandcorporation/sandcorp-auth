@@ -1,8 +1,9 @@
 """Confidential clients: the sites' admin screens log in with `client_secret_basic`.
 
 They are registered only by the owner (management command `clients` or the admin add form),
-never by DCR/CIMD. The secret is shown once when it is issued; only its Django password hash
-is stored, so a lost secret is replaced (`rotate_client_secret`), never recovered.
+never by DCR/CIMD, each with its site resource (`services.site_resources`, #244). The secret is
+shown once when it is issued; only its Django password hash is stored, so a lost secret is
+replaced (`rotate_client_secret`), never recovered.
 """
 
 from collections.abc import Iterable
@@ -13,10 +14,11 @@ from django.contrib.auth.hashers import make_password
 from django.db import transaction
 
 from adapters.clock import get_clock
-from oauth.models import Client
+from oauth.models import Client, Resource
 from services import audit
 from services.redirect_uris import valid_redirect_uri
 from services.signing import new_client_id, random_token
+from services.site_resources import check_site_resource_url
 
 SECRET_BYTES = 32
 
@@ -53,9 +55,16 @@ def confidential_redirect_uris(uris: Iterable[str]) -> list[str]:
 
 @transaction.atomic
 def create_confidential_client(
-    name: str, redirect_uris: Iterable[str], *, actor: str, ip: str = ""
+    name: str,
+    redirect_uris: Iterable[str],
+    *,
+    site_resource: Resource,
+    actor: str,
+    ip: str = "",
 ) -> IssuedClient:
-    """Register a confidential client and return it with its secret (shown once)."""
+    """Register a confidential client and return it with its secret (shown once). Raises
+    InvalidRedirectUri, SiteResourceRefused or ValueError (no name)."""
+    check_site_resource_url(site_resource.url)
     name = name.strip()
     if not name:
         raise ValueError("이름이 필요합니다")
@@ -68,6 +77,7 @@ def create_confidential_client(
         kind=Client.Kind.CONFIDENTIAL,
         secret_hash=make_password(secret),
         registered_via=Client.Via.ADMIN,
+        site_resource=site_resource,  # in the same insert: deploy D's constraint (#245)
         created_at=get_clock().now(),
     )
     audit.record(
@@ -75,7 +85,11 @@ def create_confidential_client(
         actor=actor,
         client_id=client.client_id,
         ip=ip,
-        detail={"client_id": client.client_id, "name": client.name},
+        detail={
+            "client_id": client.client_id,
+            "name": client.name,
+            "site_resource": site_resource.url,
+        },
     )
     return IssuedClient(client, secret)
 

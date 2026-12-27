@@ -3,15 +3,19 @@ a client logs people into.
 
 Only a client the administrator registered for people (confidential or public) is linked, to at
 most one resource, never to the login info resource (`USERINFO_RESOURCE`), which many sites
-share. The operator links them one by one (`manage.py clients site-resource`, or the admin);
-nothing links by name or address. A client of a site only the owner uses is not linked to a
+share. Such a client is made with its link (`create_confidential_client`,
+`create_public_client`, #244) and the link is only ever changed, never cleared; nothing links by
+name or address. A client of a site only the owner uses is not linked to a
 resource AI apps share — it would open to members when that resource does — but to a resource of
 the site's own, left closed. A linked resource cannot be deleted (`PROTECT`).
 
-An unlinked client takes no member (`services.members.client_accepts_members`).
+An unlinked client takes no member (`services.members.client_accepts_members`). Only a row from
+before #244 is unlinked: the admin does not keep such a client active.
 """
 
 from typing import Final
+
+from django.db.models import QuerySet
 
 from oauth.models import Client, Resource
 from services import audit
@@ -36,6 +40,11 @@ def takes_site_resource(client: Client) -> bool:
     return client.registered_via == Client.Via.ADMIN and client.kind != Client.Kind.MACHINE
 
 
+def linkable_resources() -> QuerySet[Resource]:
+    """The resources a client may be linked to, for the admin forms."""
+    return Resource.objects.exclude(url=USERINFO_RESOURCE).order_by("url")
+
+
 def linkable_resource(url: str) -> Resource:
     """The resource at `url`, if a client may be linked to it. Raises SiteResourceRefused."""
     resource = Resource.objects.filter(url=url).first()
@@ -50,17 +59,14 @@ def check_site_resource_url(url: str) -> None:
         raise SiteResourceRefused(f"로그인 정보용 내부 리소스에는 잇지 못합니다: {url}")
 
 
-def set_site_resource(
-    client: Client, resource: Resource | None, *, actor: str, ip: str = ""
-) -> None:
-    """Link `client` to `resource`, or unlink it (`None`), with an audit record when that changes
-    something. Raises SiteResourceRefused."""
-    if resource is not None:
-        if not takes_site_resource(client):
-            raise SiteResourceRefused(
-                f"관리자가 등록한 기밀·공개 클라이언트에만 잇습니다: {client.client_id}"
-            )
-        check_site_resource_url(resource.url)
+def set_site_resource(client: Client, resource: Resource, *, actor: str, ip: str = "") -> None:
+    """Link `client` to `resource`, with an audit record when that changes something. Raises
+    SiteResourceRefused."""
+    if not takes_site_resource(client):
+        raise SiteResourceRefused(
+            f"관리자가 등록한 기밀·공개 클라이언트에만 잇습니다: {client.client_id}"
+        )
+    check_site_resource_url(resource.url)
     previous = client.site_resource
     if previous == resource:
         return

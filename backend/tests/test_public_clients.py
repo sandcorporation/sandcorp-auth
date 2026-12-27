@@ -14,12 +14,15 @@ from django.test import Client
 from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import Resource, SigningKey
-from services.public_clients import create_public_client
 from tests.conftest import (
+    TEST_SITE,
     FrozenClock,
+    a_site_resource,
     authorize_query,
     exchange_code,
     obtain_authorization_code,
+    unlink_site,
+    unlinked_public_client,
     use_https,
 )
 from tests.test_members import redirect_error
@@ -33,7 +36,10 @@ LOGIN_INFO = "openid email profile"
 
 
 def create_public(*args: str) -> tuple[OAuthClient, str]:
+    """`create-public` with a site resource (the test one unless `args` name another)."""
     out = io.StringIO()
+    if "--site-resource" not in args:
+        args = (*args, "--site-resource", a_site_resource().url)
     call_command(
         "clients", "create-public", "--name", "app", "--redirect-uri", CALLBACK, *args, stdout=out
     )
@@ -123,6 +129,7 @@ def test_the_mark_is_only_for_admin_public_clients(dcr_client: OAuthClient) -> N
 
 def test_members_need_a_site_resource(member_client: Client) -> None:
     app = create_public("--login-info")[0]
+    unlink_site(app)
     use_https(member_client)
     url = "/authorize?" + login_info_query(app)
     assert redirect_error(member_client.get(url)) == "access_denied"
@@ -156,6 +163,7 @@ def test_create_public_prints_the_client_and_records_client_created() -> None:
         "name": "app",
         "kind": "public",
         "login_info": True,
+        "site_resource": TEST_SITE,
     }
     listed = io.StringIO()
     call_command("clients", "list", stdout=listed)
@@ -174,12 +182,18 @@ def test_create_public_prints_the_client_and_records_client_created() -> None:
 )
 def test_create_public_takes_only_loopback_ip_uris_with_a_port(uri: str) -> None:
     with pytest.raises(CommandError):
-        call_command("clients", "create-public", "--name", "x", "--redirect-uri", uri)
+        call_command(
+            "clients",
+            "create-public",
+            "--name=x",
+            f"--redirect-uri={uri}",
+            f"--site-resource={a_site_resource().url}",
+        )
     assert not OAuthClient.objects.filter(name="x").exists()
 
 
 def test_ipv6_loopback_is_accepted() -> None:
-    client = create_public_client(
+    client = unlinked_public_client(
         "v6", ["http://[::1]:8090/auth/callback"], login_info=True, actor="test"
     )
     assert client.redirect_uris == ["http://[::1]:8090/auth/callback"]

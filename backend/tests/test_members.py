@@ -21,7 +21,6 @@ from accounts.models import ExternalIdentity, Member
 from oauth.models import AuthorizationCode, Consent, Resource, SigningKey
 from oauth.models import Client as OAuthClient
 from oauth.tokens import SandcorpTokenGenerator
-from services.confidential_clients import create_confidential_client
 from services.members import (
     MEMBER_SUB_PATTERN,
     ExternalProfile,
@@ -48,6 +47,7 @@ from tests.conftest import (
     refresh,
     stop_taking_members,
     take_members,
+    unlinked_confidential_client,
     use_https,
 )
 from tests.reference_validator import (
@@ -78,7 +78,7 @@ def members_app(dcr_client: OAuthClient, signing_key: SigningKey) -> OAuthClient
 @pytest.fixture
 def members_proxy(db: None, signing_key: SigningKey) -> Proxy:
     """A confidential client (an app that signs members in with OpenID Connect)."""
-    issued = create_confidential_client("Sandcorp Flow", [PROXY_CALLBACK], actor="test")
+    issued = unlinked_confidential_client("Sandcorp Flow", [PROXY_CALLBACK], actor="test")
     return take_members(issued.client), issued.secret
 
 
