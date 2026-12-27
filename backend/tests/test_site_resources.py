@@ -13,7 +13,7 @@ import re
 import pytest
 from django.apps.registry import Apps
 from django.core.management import CommandError, call_command
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.db.models import ProtectedError
 from django.test import Client
@@ -327,7 +327,8 @@ def test_the_previous_release_registers_clients(
     again.name = "renamed"
     again.save()  # a CIMD refresh writes the whole row
     found = OAuthClient.objects.get(pk=created.pk)
-    assert (found.name, found.site_resource, found.allows_members) == ("renamed", None, False)
+    assert (found.name, found.site_resource) == ("renamed", None)
+    assert old_client.objects.get(pk=created.pk).allows_members is False  # the kept column
 
 
 def test_the_previous_release_saving_a_linked_client_keeps_the_link(
@@ -340,15 +341,3 @@ def test_the_previous_release_saving_a_linked_client_keeps_the_link(
     seen.allows_members = True
     seen.save()  # the admin change form of the previous release writes every field it knows
     assert site_of(app) == SHOP
-
-
-def test_a_client_inserted_without_allows_members_does_not_take_members(db: None) -> None:
-    """The release that removes the column from the model (C) inserts without it."""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "INSERT INTO oauth_client (client_id, name, redirect_uris, kind, secret_hash,"
-            " registered_via, created_at, active, passkey_step_up, webhook_url,"
-            " allows_login_info, machine_scopes)"
-            " VALUES ('later', 'later', '[]', 'public', '', 'dcr', NOW(), 1, 1, '', 0, '[]')"
-        )
-    assert OAuthClient.objects.get(client_id="later").allows_members is False

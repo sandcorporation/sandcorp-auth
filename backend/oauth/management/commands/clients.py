@@ -11,7 +11,6 @@ from services.confidential_clients import (
     rotate_client_secret,
 )
 from services.machine_clients import MachineClientError, create_machine_client
-from services.members import ALLOWS_MEMBERS_NOTICE, set_allows_members
 from services.post_logout_uris import set_post_logout_redirect_uris
 from services.public_clients import create_public_client
 from services.site_resources import (
@@ -46,7 +45,7 @@ class Command(BaseCommand):
         "OAuth 클라이언트 관리: create-confidential(사이트 관리 화면 로그인용 기밀 클라이언트), "
         "create-public(한 PC의 loopback에서 도는 프로그램용 공개 클라이언트, ADR 0007), "
         "create-machine(client_credentials로 토큰을 받는 기계 클라이언트), "
-        "rotate-secret, members(옛 일반 사용자 허용, 로그인에 효과 없음), "
+        "rotate-secret, "
         "site-resource(사이트 리소스 잇기·풀기, #235), "
         "webhook(user.deleted 웹훅 주소·서명 비밀), "
         "logout-uris(앱에서 로그아웃한 뒤 돌아갈 주소), list. "
@@ -63,11 +62,6 @@ class Command(BaseCommand):
             action="append",
             required=True,
             help="https만, 정확 일치(끝 슬래시 포함). 여러 번 줄 수 있다",
-        )
-        create.add_argument(
-            "--allow-members",
-            action="store_true",
-            help=f"옛 표시를 켠다. {ALLOWS_MEMBERS_NOTICE}",
         )
         create.add_argument("--site-resource", help=SITE_RESOURCE_HELP)
         public = actions.add_parser(
@@ -87,11 +81,6 @@ class Command(BaseCommand):
             "--login-info",
             action="store_true",
             help="openid·profile·email 스코프를 준다(로그인할 때마다 동의 화면). 기본은 끔",
-        )
-        public.add_argument(
-            "--allow-members",
-            action="store_true",
-            help=f"옛 표시를 켠다. {ALLOWS_MEMBERS_NOTICE}",
         )
         public.add_argument("--site-resource", help=SITE_RESOURCE_HELP)
         site = actions.add_parser(
@@ -124,15 +113,6 @@ class Command(BaseCommand):
             help="기밀·기계 클라이언트의 시크릿을 새로 발급한다(옛 것은 즉시 무효)",
         )
         rotate.add_argument("--client-id", required=True)
-        members = actions.add_parser(
-            "members",
-            help="옛 일반 사용자 허용 표시를 켜거나 끈다(로그인에 효과 없음)",
-            description=ALLOWS_MEMBERS_NOTICE,
-        )
-        members.add_argument("--client-id", required=True)
-        switch = members.add_mutually_exclusive_group(required=True)
-        switch.add_argument("--allow", dest="allow", action="store_true")
-        switch.add_argument("--deny", dest="allow", action="store_false")
         webhook = actions.add_parser(
             "webhook", help="user.deleted 웹훅 주소를 정하고 서명 비밀을 발급한다(ADR 0004)"
         )
@@ -175,9 +155,6 @@ class Command(BaseCommand):
                         set_site_resource(issued.client, site, actor=ACTOR)
             except (InvalidRedirectUri, ValueError) as error:
                 raise CommandError(str(error), returncode=1) from None
-            if options["allow_members"]:
-                set_allows_members(issued.client, True, actor=ACTOR)
-                self.stdout.write(ALLOWS_MEMBERS_NOTICE)
             self._print_secret("기밀 클라이언트를 만들었습니다.", issued.client, issued.secret)
         elif action == "create-public":
             uris = options["redirect_uris"]
@@ -195,17 +172,13 @@ class Command(BaseCommand):
                         set_site_resource(created, site, actor=ACTOR)
             except (InvalidRedirectUri, ValueError) as error:
                 raise CommandError(str(error), returncode=1) from None
-            if options["allow_members"]:
-                set_allows_members(created, True, actor=ACTOR)
-                self.stdout.write(ALLOWS_MEMBERS_NOTICE)
             self.stdout.write(
                 "공개 클라이언트를 만들었습니다(시크릿 없음, PKCE S256, "
                 "token_endpoint_auth_method=none).\n"
                 f"name: {created.name}\n"
                 f"client_id: {created.client_id}\n"
                 f"redirect_uris: {' '.join(created.redirect_uris)}\n"
-                f"login_info: {'on' if created.allows_login_info else 'off'}\n"
-                f"allows_members: {'on' if created.allows_members else 'off'}"
+                f"login_info: {'on' if created.allows_login_info else 'off'}"
                 + ("" if site is None else f"\nsite_resource: {site.url}")
             )
         elif action == "create-machine":
@@ -237,20 +210,6 @@ class Command(BaseCommand):
             self._print_secret(
                 "시크릿을 새로 발급했습니다. 옛 시크릿은 이제 통하지 않습니다.", client, secret
             )
-        elif action == "members":
-            client_id = str(options["client_id"])
-            found = (
-                Client.objects.filter(client_id=client_id).first() if client_id.isascii() else None
-            )
-            if found is None:
-                raise CommandError(f"클라이언트가 없습니다: {client_id}", returncode=1)
-            allowed = bool(options["allow"])
-            set_allows_members(found, allowed, actor=ACTOR)
-            state = "켰습니다" if allowed else "껐습니다"
-            self.stdout.write(
-                f"{found.name}({found.client_id})의 옛 일반 사용자 허용을 {state}.\n"
-                f"{ALLOWS_MEMBERS_NOTICE}"
-            )
         elif action == "site-resource":
             self._site_resource_link(options)
         elif action == "webhook":
@@ -261,7 +220,6 @@ class Command(BaseCommand):
             clients = Client.objects.select_related("machine_resource", "site_resource")
             for client in clients.order_by("created_at"):
                 state = "active" if client.active else "inactive"
-                members = "members=on" if client.allows_members else "members=off"
                 uris = " ".join(client.redirect_uris)
                 if client.kind == Client.Kind.MACHINE and client.machine_resource is not None:
                     uris = (
@@ -270,7 +228,7 @@ class Command(BaseCommand):
                     )
                 self.stdout.write(
                     f"{client.client_id}\t{client.kind}\t{client.registered_via}\t{state}\t"
-                    f"{client.name}\t{uris}\t{members}\twebhook={client.webhook_url or 'off'}"
+                    f"{client.name}\t{uris}\twebhook={client.webhook_url or 'off'}"
                     + ("\tlogin_info=on" if client.allows_login_info else "")
                     + (
                         f"\tsite_resource={client.site_resource.url}"
@@ -368,10 +326,7 @@ class Command(BaseCommand):
                 "grant_type: client_credentials (client_secret_basic 또는 client_secret_post)\n"
             )
         else:
-            bound = (
-                f"redirect_uris: {' '.join(client.redirect_uris)}\n"
-                f"allows_members: {'on' if client.allows_members else 'off'}\n"
-            )
+            bound = f"redirect_uris: {' '.join(client.redirect_uris)}\n"
             if client.site_resource is not None:
                 bound += f"site_resource: {client.site_resource.url}\n"
         self.stdout.write(

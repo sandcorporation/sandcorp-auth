@@ -33,7 +33,6 @@ from services.members import (
     LoginInfoResourceClosed,
     check_member_access,
     record_member_access_changed,
-    record_members_changed,
     record_scope_members_changed,
 )
 from services.oidc import USERINFO_RESOURCE
@@ -262,13 +261,12 @@ class ClientAdmin(_ClientAdmin):
         "registered_via",
         "kind",
         "active",
-        "allows_members",
         "site_resource",
         "passkey_step_up",
         "created_at",
     ]
     list_select_related = ["site_resource"]
-    list_filter = ["registered_via", "kind", "active", "allows_members", "passkey_step_up"]
+    list_filter = ["registered_via", "kind", "active", "passkey_step_up"]
     search_fields = ["name", "client_id"]
     ordering = ["-created_at"]
 
@@ -335,10 +333,6 @@ class ClientAdmin(_ClientAdmin):
                 previous = None if before is None else Resource.objects.get(pk=before)
                 record_site_resource_changed(
                     obj, previous, actor=request.user.get_username(), ip=client_ip(request)
-                )
-            if "allows_members" in form.changed_data:
-                record_members_changed(
-                    obj, actor=request.user.get_username(), ip=client_ip(request)
                 )
             if "post_logout_redirect_uris" in form.changed_data:
                 record_logout_uris_changed(

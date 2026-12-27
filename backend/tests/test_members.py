@@ -2,11 +2,11 @@
 
 A member signs in with a social login only (the flow is #36; here `make_member()` stands in).
 Its `sub` is an opaque `m_` + ULID, its tokens carry `acct=member`, it never gets the owner's
-resource scopes (`admin`, `editor`), and only clients marked "allows members" may get a code
-or a token for it. The owner's tokens and the existing sites' rule (T11) stay as they were.
+resource scopes (`admin`, `editor`), and only a client that takes members
+(`services.members.client_accepts_members`) may get a code or a token for it. The owner's tokens
+and the existing sites' rule (T11) stay as they were.
 """
 
-import io
 import re
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
@@ -14,18 +14,15 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import Client
 
 from accounts.models import ExternalIdentity, Member
-from audit.models import AuditEvent
 from oauth.models import AuthorizationCode, Consent, Resource, SigningKey
 from oauth.models import Client as OAuthClient
 from oauth.tokens import SandcorpTokenGenerator
 from services.confidential_clients import create_confidential_client
 from services.members import (
-    ALLOWS_MEMBERS_NOTICE,
     MEMBER_SUB_PATTERN,
     ExternalProfile,
     IdentityTaken,
@@ -457,59 +454,3 @@ def test_account_validator_takes_the_owner_only_by_owner_sub(
     assert (verified.sub, verified.acct) == (OWNER_USERNAME, "owner")
     with pytest.raises(TokenRejected):
         check("someone-else")
-
-
-# --- managing the mark ---------------------------------------------------------------------
-
-
-def test_clients_command_turns_members_on_and_off(dcr_client: OAuthClient) -> None:
-    out = io.StringIO()
-    call_command("clients", "members", f"--client-id={dcr_client.client_id}", "--allow", stdout=out)
-    dcr_client.refresh_from_db()
-    assert dcr_client.allows_members is True
-    assert ALLOWS_MEMBERS_NOTICE in out.getvalue()
-    event = AuditEvent.objects.get(kind="client.members_changed")
-    assert event.detail == {"client_id": dcr_client.client_id, "allows_members": True}
-
-    call_command("clients", "members", f"--client-id={dcr_client.client_id}", "--deny", stdout=out)
-    dcr_client.refresh_from_db()
-    assert dcr_client.allows_members is False
-
-    listing = io.StringIO()
-    call_command("clients", "list", stdout=listing)
-    assert "members=off" in listing.getvalue()
-
-
-def test_create_confidential_can_allow_members(db: None) -> None:
-    out = io.StringIO()
-    call_command(
-        "clients",
-        "create-confidential",
-        "--name",
-        "Sandcorp Flow",
-        "--redirect-uri",
-        "https://flow.sandcorp.co.kr/auth/callback",
-        "--allow-members",
-        stdout=out,
-    )
-    created = OAuthClient.objects.get(name="Sandcorp Flow")
-    assert created.allows_members is True
-    assert "allows_members: on" in out.getvalue()
-    assert ALLOWS_MEMBERS_NOTICE in out.getvalue()
-
-
-def test_new_clients_do_not_allow_members(dcr_client: OAuthClient) -> None:
-    assert dcr_client.allows_members is False
-    issued = create_confidential_client("x", ["https://x.example/cb"], actor="test")
-    assert issued.client.allows_members is False
-
-
-def test_admin_change_form_has_the_members_switch(
-    logged_in_client: Client, dcr_client: OAuthClient
-) -> None:
-    response = logged_in_client.get(f"/{settings.ADMIN_PATH}oauth/client/{dcr_client.pk}/change/")
-    assert response.status_code == 200
-    assert b'name="allows_members"' in response.content
-    page = response.content.decode()
-    assert "옛 일반 사용자 허용(효과 없음)" in page
-    assert "로그인에 효과가 없습니다" in page

@@ -14,7 +14,6 @@ from django.test import Client
 from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import Resource, SigningKey
-from services.members import ALLOWS_MEMBERS_NOTICE
 from services.public_clients import create_public_client
 from tests.conftest import (
     FrozenClock,
@@ -122,9 +121,8 @@ def test_the_mark_is_only_for_admin_public_clients(dcr_client: OAuthClient) -> N
         dcr_client.save(update_fields=["allows_login_info"])
 
 
-def test_members_need_a_site_resource_the_old_mark_is_not_enough(member_client: Client) -> None:
-    app, out = create_public("--login-info", "--allow-members")
-    assert app.allows_members is True and ALLOWS_MEMBERS_NOTICE in out
+def test_members_need_a_site_resource(member_client: Client) -> None:
+    app = create_public("--login-info")[0]
     use_https(member_client)
     url = "/authorize?" + login_info_query(app)
     assert redirect_error(member_client.get(url)) == "access_denied"
@@ -149,7 +147,6 @@ def test_create_public_prints_the_client_and_records_client_created() -> None:
     assert app.kind == OAuthClient.Kind.PUBLIC
     assert app.registered_via == OAuthClient.Via.ADMIN
     assert app.secret_hash == ""
-    assert app.allows_members is False
     assert f"client_id: {app.client_id}" in out
     assert "login_info: on" in out
     assert "client_secret" not in out

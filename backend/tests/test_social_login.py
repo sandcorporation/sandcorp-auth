@@ -572,7 +572,7 @@ def test_cancelling_at_the_provider_is_not_counted_as_an_attack(
 # --- which login screen shows the buttons --------------------------------------------------
 
 
-def test_social_buttons_show_for_a_client_that_allows_members(
+def test_social_buttons_show_for_a_client_that_takes_members(
     client: Client, members_app: OAuthClient, next_url: str
 ) -> None:
     page = client.get("/login?" + urlencode({"next": next_url})).content.decode()

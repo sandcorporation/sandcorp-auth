@@ -1,6 +1,5 @@
 """Which `scope` and `resource` a client may send to `/authorize`, as pure rules: the
-authorization endpoint (`oauth.grants`) refuses the rest, and `manage.py compare_member_rules`
-walks only what passes.
+authorization endpoint (`oauth.grants`) refuses the rest.
 """
 
 from collections.abc import Iterable

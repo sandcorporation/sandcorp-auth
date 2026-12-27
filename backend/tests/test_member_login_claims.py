@@ -1,6 +1,5 @@
 """What a site gets for a member who signed in without a `resource`: the access token, the ID
-token and the userinfo answer (spec #233 row 9). Passes on both sides of the change of the
-member decision, so the client here carries both the old mark and the link.
+token and the userinfo answer (spec #233 row 9).
 """
 
 import pytest
@@ -46,7 +45,7 @@ def test_a_member_of_a_site_that_takes_members_gets_the_same_tokens(
     )
     issued = create_confidential_client("Shop", ["https://shop.example.com/cb"], actor="test")
     app = issued.client
-    OAuthClient.objects.filter(pk=app.pk).update(site_resource=shop, allows_members=True)
+    OAuthClient.objects.filter(pk=app.pk).update(site_resource=shop)
     code, verifier = obtain_authorization_code(
         member_client, app, resource=None, scope="openid profile email", nonce="n-1"
     )

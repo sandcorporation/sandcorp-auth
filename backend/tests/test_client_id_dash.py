@@ -93,15 +93,15 @@ def dash_client(db: None) -> OAuthClient:
 def test_existing_dash_id_works_with_equals_form(dash_client: OAuthClient) -> None:
     call_command(
         "clients",
-        "members",
+        "logout-uris",
         f"--client-id={dash_client.client_id}",
-        "--allow",
+        "--uri=https://old.example/bye",
         stdout=io.StringIO(),
     )
     dash_client.refresh_from_db()
-    assert dash_client.allows_members
+    assert dash_client.post_logout_redirect_uris == ["https://old.example/bye"]
 
 
 def test_spaced_dash_id_error_points_to_equals_form(dash_client: OAuthClient) -> None:
     with pytest.raises(CommandError, match=r"--client-id=<id>"):
-        call_command("clients", "members", "--client-id", dash_client.client_id, "--allow")
+        call_command("clients", "logout-uris", "--client-id", dash_client.client_id, "--clear")
