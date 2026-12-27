@@ -16,6 +16,7 @@ from tests.conftest import (
     OWNER_USERNAME,
     FrozenClock,
     authorize_query,
+    take_members,
     use_https,
 )
 from tests.test_owner_social import member_level_url, members_app  # noqa: F401  (fixture)
@@ -177,7 +178,7 @@ def test_frame_screens_have_no_inline_script_or_event_handler(
 def test_the_login_screen_names_the_app_and_lists_the_passkey_before_social(
     client: Client, dcr_client: OAuthClient, fake_providers: object
 ) -> None:
-    OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
+    take_members(dcr_client)
     url = "/authorize?" + authorize_query(dcr_client, scope="login")
     html = client.get("/login", {"next": url}).content.decode()
     assert 'data-slot="login-app"' in html

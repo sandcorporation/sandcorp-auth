@@ -57,6 +57,7 @@ from tests.conftest import (
     obtain_authorization_code,
     obtain_tokens,
     refresh,
+    take_members,
     use_https,
 )
 from tests.fake_authenticator import FakeAuthenticator
@@ -366,8 +367,7 @@ def test_a_code_exchange_racing_a_withdrawal_or_a_merge_ends_without_deadlock(
     """#145: the exchange locks the account before the consent, as a withdrawal and a merge do;
     the other order deadlocked (one side rolled back). Either the exchange comes first (and its
     family is revoked) or it waits and is refused."""
-    OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
-    dcr_client.refresh_from_db()
+    take_members(dcr_client)
     for index in range(ROUNDS):
         member, code, verifier = _member_code(dcr_client, f"91{index}")
         if index % 2:
@@ -458,8 +458,7 @@ def test_a_refresh_racing_a_merge_ends_without_deadlock(
 ) -> None:
     """#151: a merge revokes the member's families and deletes its tokens while its app
     rotates a refresh token. Both lock the account first; the other order deadlocked."""
-    OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
-    dcr_client.refresh_from_db()
+    take_members(dcr_client)
     for index in range(ROUNDS):
         member, code, verifier = _member_code(dcr_client, f"92{index}")
         response = _exchange(dcr_client, code, verifier)

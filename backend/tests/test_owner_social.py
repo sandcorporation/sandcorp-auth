@@ -33,6 +33,8 @@ from tests.conftest import (
     make_member,
     obtain_authorization_code,
     refresh,
+    stop_taking_members,
+    take_members,
     totp_code,
     use_https,
 )
@@ -49,9 +51,7 @@ ADMIN = "/" + settings.ADMIN_PATH
 
 @pytest.fixture
 def members_app(dcr_client: OAuthClient, signing_key: SigningKey) -> OAuthClient:
-    OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
-    dcr_client.refresh_from_db()
-    return dcr_client
+    return take_members(dcr_client)
 
 
 def member_level_url(app: OAuthClient, **overrides: str) -> str:
@@ -176,16 +176,17 @@ def test_password_totp_tokens_carry_no_amr(
     assert not AuthorizationCode.objects.get().via_social
 
 
-@pytest.mark.parametrize("allows_members, scope", [(True, "admin"), (False, "login")])
+@pytest.mark.parametrize("takes_members, scope", [(True, "admin"), (False, "login")])
 def test_owner_only_grants_send_the_social_session_to_password_totp(
     social_owner: Client,
     owner: User,
     members_app: OAuthClient,
     frozen_clock: FrozenClock,
-    allows_members: bool,
+    takes_members: bool,
     scope: str,
 ) -> None:
-    OAuthClient.objects.filter(pk=members_app.pk).update(allows_members=allows_members)
+    if not takes_members:
+        stop_taking_members(members_app)
     url = member_level_url(members_app, scope=scope)
     for response in (social_owner.get(url), social_owner.post(url, {"decision": "allow"})):
         assert response.status_code == 302
@@ -207,7 +208,7 @@ def test_social_code_is_refused_at_token_once_the_grant_is_no_longer_member_leve
     social_owner: Client, members_app: OAuthClient
 ) -> None:
     code, verifier = obtain_authorization_code(social_owner, members_app, scope="login")
-    OAuthClient.objects.filter(pk=members_app.pk).update(allows_members=False)
+    stop_taking_members(members_app)
     response = exchange_code(social_owner, members_app, code, verifier)
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_grant"
@@ -218,7 +219,7 @@ def test_social_refresh_is_refused_once_the_grant_is_no_longer_member_level(
 ) -> None:
     code, verifier = obtain_authorization_code(social_owner, members_app, scope="login")
     tokens = exchange_code(social_owner, members_app, code, verifier).json()
-    OAuthClient.objects.filter(pk=members_app.pk).update(allows_members=False)
+    stop_taking_members(members_app)
     response = refresh(social_owner, members_app, tokens["refresh_token"])
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_grant"

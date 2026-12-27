@@ -34,6 +34,7 @@ from tests.conftest import (
     obtain_authorization_code,
     obtain_tokens,
     refresh,
+    take_members,
     use_https,
 )
 from tests.test_social_login import kakao_login, kakao_user
@@ -52,9 +53,7 @@ def documents(db: None) -> None:
 
 @pytest.fixture
 def members_app(dcr_client: OAuthClient, signing_key: SigningKey) -> OAuthClient:
-    OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
-    dcr_client.refresh_from_db()
-    return dcr_client
+    return take_members(dcr_client)
 
 
 @pytest.fixture

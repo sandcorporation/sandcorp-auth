@@ -38,9 +38,10 @@ from adapters.randomness import set_randomness
 from adapters.social_http import set_provider_http
 from adapters.webhook_http import set_webhook_http
 from oauth.models import Client as OAuthClient
-from oauth.models import SigningKey
+from oauth.models import Resource, Scope, SigningKey
 from services import signing
 from services.members import ExternalProfile, create_member
+from services.oidc import USERINFO_RESOURCE
 from services.owner import create_owner
 from services.signing import RS256, create_signing_key
 from services.terms import agree_to_terms, current_documents
@@ -577,6 +578,38 @@ def fake_webhooks() -> Iterator[FakeWebhooks]:
 
 NEWS = "https://news.sandcorp.co.kr/mcp"
 PKCE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk-padding-for-43-chars"
+
+
+def take_members(app: OAuthClient) -> OAuthClient:
+    """Make `app` the client of a site that takes members: registered by the administrator,
+    linked to the portfolio resource, and every resource there is now but the login info one
+    open to our sites."""
+    Resource.objects.exclude(url=USERINFO_RESOURCE).update(member_access="our_sites")
+    OAuthClient.objects.filter(pk=app.pk).update(
+        registered_via=OAuthClient.Via.ADMIN,
+        site_resource=Resource.objects.get(url=PORTFOLIO),
+    )
+    app.refresh_from_db()
+    return app
+
+
+def stop_taking_members(app: OAuthClient) -> None:
+    """Unlink the site resource `take_members` set."""
+    OAuthClient.objects.filter(pk=app.pk).update(site_resource=None)
+
+
+def open_to_self_registered(url: str, *scopes: str) -> None:
+    """Set the resource at `url` to 「모든 AI 앱까지」 with `scopes` (made if missing) opened to
+    members: what a self-registered client needs."""
+    resource = Resource.objects.get(url=url)
+    Resource.objects.filter(pk=resource.pk).update(member_access="all_apps")
+    for name in scopes:
+        Scope.objects.update_or_create(
+            resource=resource,
+            name=name,
+            defaults={"members_allowed": True},
+            create_defaults={"members_allowed": True, "description": name},
+        )
 
 
 def use_https(client: Client) -> Client:

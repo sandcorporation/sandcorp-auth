@@ -15,12 +15,14 @@ from services.public_clients import create_public_client
 from tests.conftest import (
     CIMD_URL,
     PKCE_VERIFIER,
+    PORTFOLIO,
     FakeHttp,
     authorize_query,
     cimd_document,
     exchange_code,
     obtain_authorization_code,
     obtain_tokens,
+    open_to_self_registered,
     refresh,
     register,
     use_https,
@@ -96,7 +98,7 @@ def test_loopback_request_asks_even_with_a_live_consent(
 ) -> None:
     browser: Client = request.getfixturevalue(who)
     app = make_app(via, f"http://{host}:33418/callback")
-    OAuthClient.objects.filter(pk=app.pk).update(allows_members=True)
+    open_to_self_registered(PORTFOLIO, "login")
     consent_to(browser, app)
 
     assert_consent_screen(browser, authorize(browser, app))

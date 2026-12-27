@@ -27,6 +27,7 @@ from tests.conftest import (
     exchange_code,
     obtain_authorization_code,
     refresh,
+    take_members,
     use_https,
 )
 from tests.test_members import redirect_error
@@ -42,7 +43,7 @@ OTHER = "https://other.example.test/mcp"
 def flow(db: None) -> Resource:
     """A resource like the Flow MCP: `flow.read`·`flow.write` allowed for members,
     `flow.admin` not."""
-    resource = Resource.objects.create(name="Flow MCP", url=FLOW)
+    resource = Resource.objects.create(name="Flow MCP", url=FLOW, member_access="our_sites")
     Scope.objects.create(
         resource=resource, name="flow.read", description="읽기", members_allowed=True
     )
@@ -57,16 +58,14 @@ def flow(db: None) -> Resource:
 @pytest.fixture
 def other(db: None) -> Resource:
     """Another resource with a scope of the same name, not allowed for members."""
-    resource = Resource.objects.create(name="Other", url=OTHER)
+    resource = Resource.objects.create(name="Other", url=OTHER, member_access="our_sites")
     Scope.objects.create(resource=resource, name="flow.read", description="읽기")
     return resource
 
 
 @pytest.fixture
 def members_app(dcr_client: OAuthClient, signing_key: SigningKey) -> OAuthClient:
-    OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
-    dcr_client.refresh_from_db()
-    return dcr_client
+    return take_members(dcr_client)
 
 
 def test_member_scopes_are_login_info_and_the_resources_marked_scopes(

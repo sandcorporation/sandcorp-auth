@@ -11,7 +11,7 @@ from services.confidential_clients import (
     rotate_client_secret,
 )
 from services.machine_clients import MachineClientError, create_machine_client
-from services.members import set_allows_members
+from services.members import ALLOWS_MEMBERS_NOTICE, set_allows_members
 from services.post_logout_uris import set_post_logout_redirect_uris
 from services.public_clients import create_public_client
 from services.site_resources import (
@@ -25,8 +25,9 @@ from services.webhooks import InvalidWebhookUrl, set_webhook
 ACTOR = "manage.py clients"
 CLIENT_ID_DASH_HINT = "`-`로 시작하는 client_id는 --client-id=<id> 꼴로 붙여 쓴다"
 SITE_RESOURCE_HELP = (
-    "사이트 리소스(일반 사용자를 받는 사이트의 리소스 URL). "
-    f"{OWNER_ONLY_WARNING} 아직 로그인 판정에는 쓰지 않는다"
+    "사이트 리소스(이 클라이언트가 사람을 로그인시키는 사이트의 리소스 URL). "
+    "그 리소스의 「일반 사용자 허용」이 「우리 사이트만」 이상일 때 일반 사용자를 받는다. "
+    f"{OWNER_ONLY_WARNING}"
 )
 
 
@@ -45,7 +46,7 @@ class Command(BaseCommand):
         "OAuth 클라이언트 관리: create-confidential(사이트 관리 화면 로그인용 기밀 클라이언트), "
         "create-public(한 PC의 loopback에서 도는 프로그램용 공개 클라이언트, ADR 0007), "
         "create-machine(client_credentials로 토큰을 받는 기계 클라이언트), "
-        "rotate-secret, members(일반 사용자 허용 켜기·끄기), "
+        "rotate-secret, members(옛 일반 사용자 허용, 로그인에 효과 없음), "
         "site-resource(사이트 리소스 잇기·풀기, #235), "
         "webhook(user.deleted 웹훅 주소·서명 비밀), "
         "logout-uris(앱에서 로그아웃한 뒤 돌아갈 주소), list. "
@@ -66,7 +67,7 @@ class Command(BaseCommand):
         create.add_argument(
             "--allow-members",
             action="store_true",
-            help="일반 사용자(소셜 로그인 계정)도 받는다. 기본은 대표만",
+            help=f"옛 표시를 켠다. {ALLOWS_MEMBERS_NOTICE}",
         )
         create.add_argument("--site-resource", help=SITE_RESOURCE_HELP)
         public = actions.add_parser(
@@ -90,13 +91,13 @@ class Command(BaseCommand):
         public.add_argument(
             "--allow-members",
             action="store_true",
-            help="일반 사용자(소셜 로그인 계정)도 받는다. 기본은 대표만",
+            help=f"옛 표시를 켠다. {ALLOWS_MEMBERS_NOTICE}",
         )
         public.add_argument("--site-resource", help=SITE_RESOURCE_HELP)
         site = actions.add_parser(
             "site-resource",
             help="클라이언트를 사이트 리소스에 잇거나 푼다(#235)",
-            description=f"{SITE_RESOURCE_HELP}. 관리자가 등록한 기밀·공개 클라이언트에만 "
+            description=f"{SITE_RESOURCE_HELP} 관리자가 등록한 기밀·공개 클라이언트에만 "
             "하나를 잇는다. 로그인 정보용 내부 리소스에는 잇지 못한다. 보기는 `clients list`.",
         )
         site.add_argument("--client-id", required=True)
@@ -124,7 +125,9 @@ class Command(BaseCommand):
         )
         rotate.add_argument("--client-id", required=True)
         members = actions.add_parser(
-            "members", help="일반 사용자 허용 표시를 켜거나 끈다(ADR 0003)"
+            "members",
+            help="옛 일반 사용자 허용 표시를 켜거나 끈다(로그인에 효과 없음)",
+            description=ALLOWS_MEMBERS_NOTICE,
         )
         members.add_argument("--client-id", required=True)
         switch = members.add_mutually_exclusive_group(required=True)
@@ -174,6 +177,7 @@ class Command(BaseCommand):
                 raise CommandError(str(error), returncode=1) from None
             if options["allow_members"]:
                 set_allows_members(issued.client, True, actor=ACTOR)
+                self.stdout.write(ALLOWS_MEMBERS_NOTICE)
             self._print_secret("기밀 클라이언트를 만들었습니다.", issued.client, issued.secret)
         elif action == "create-public":
             uris = options["redirect_uris"]
@@ -193,6 +197,7 @@ class Command(BaseCommand):
                 raise CommandError(str(error), returncode=1) from None
             if options["allow_members"]:
                 set_allows_members(created, True, actor=ACTOR)
+                self.stdout.write(ALLOWS_MEMBERS_NOTICE)
             self.stdout.write(
                 "공개 클라이언트를 만들었습니다(시크릿 없음, PKCE S256, "
                 "token_endpoint_auth_method=none).\n"
@@ -242,7 +247,10 @@ class Command(BaseCommand):
             allowed = bool(options["allow"])
             set_allows_members(found, allowed, actor=ACTOR)
             state = "켰습니다" if allowed else "껐습니다"
-            self.stdout.write(f"{found.name}({found.client_id})의 일반 사용자 허용을 {state}.")
+            self.stdout.write(
+                f"{found.name}({found.client_id})의 옛 일반 사용자 허용을 {state}.\n"
+                f"{ALLOWS_MEMBERS_NOTICE}"
+            )
         elif action == "site-resource":
             self._site_resource_link(options)
         elif action == "webhook":
@@ -298,10 +306,7 @@ class Command(BaseCommand):
         if resource is None:
             self.stdout.write(f"{found.name}({found.client_id})의 사이트 리소스를 비웠습니다.")
             return
-        self.stdout.write(
-            f"{found.name}({found.client_id})의 사이트 리소스: {resource.url}\n"
-            "아직 로그인 판정에는 쓰지 않습니다."
-        )
+        self.stdout.write(f"{found.name}({found.client_id})의 사이트 리소스: {resource.url}")
 
     def _logout_uris(self, options: dict[str, object]) -> None:
         client_id = str(options["client_id"])

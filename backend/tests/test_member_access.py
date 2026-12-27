@@ -1,7 +1,7 @@
 """A resource's 「일반 사용자 허용」 (`Resource.member_access`, #231, spec #230).
 
 A public client registered through DCR or CIMD, asking a resource set to 「모든 AI 앱까지」 for
-scopes that are all `members_allowed` there, accepts members without `allows_members`. Every
+scopes that are all `members_allowed` there, accepts members. Every
 other request is as before. The path of the resource URL does not matter. `row_<n>` in a test
 name is the row of the spec's rule table.
 """
@@ -194,17 +194,18 @@ def test_row_3_a_resource_not_set_to_all_apps_is_refused(
 
 
 @pytest.mark.parametrize("kind", ["confidential", "public"])
-def test_row_4_a_client_the_administrator_made_follows_allows_members(
+def test_row_4_a_client_the_administrator_made_follows_its_site_resource(
     member_client: Client, member: User, notes: Resource, kind: str
 ) -> None:
     app = admin_client(kind)
+    OAuthClient.objects.filter(pk=app.pk).update(allows_members=True)  # says nothing
     use_https(member_client)
     url = authorize_url(app)
     assert redirect_error(member_client.get(url)) == "access_denied"
     with pytest.raises(RuntimeError):
         generate(app, member, "notes.read", notes)
 
-    OAuthClient.objects.filter(pk=app.pk).update(allows_members=True)
+    OAuthClient.objects.filter(pk=app.pk).update(site_resource=notes, allows_members=False)
     app.refresh_from_db()
     assert member_client.get(url).status_code == 200  # the consent screen
     assert generate(app, member, "notes.read", notes)
@@ -223,20 +224,40 @@ def test_row_4_a_machine_client_gets_nothing_for_a_member(
         generate(app, member, "notes.read", notes)
 
 
-# --- row 5: a client that allows members --------------------------------------------------------
+# --- row 5: the old mark, and a site's client ----------------------------------------------------
+
+BEYOND_ALL_APPS = [(NOTES, "login"), (MCP_PATH, "notes.read")]
 
 
-@pytest.mark.parametrize(("resource", "scope"), [(NOTES, "login"), (MCP_PATH, "notes.read")])
-def test_row_5_a_client_that_allows_members_is_as_before(
+@pytest.mark.parametrize(("resource", "scope"), BEYOND_ALL_APPS)
+def test_row_5_the_old_mark_no_longer_adds_to_a_self_registered_client(
     member_client: Client, notes: Resource, dcr_client: OAuthClient, resource: str, scope: str
 ) -> None:
     if resource != NOTES:
         open_resource(resource, CLOSED)
     OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
-    code, verifier = obtain_authorization_code(
-        member_client, dcr_client, resource=resource, scope=scope
+    use_https(member_client)
+    url = authorize_url(dcr_client, scope=scope, resource=resource)
+    assert redirect_error(member_client.get(url)) == "access_denied"
+
+
+@pytest.mark.parametrize(("resource", "scope"), BEYOND_ALL_APPS)
+def test_row_5_a_sites_client_gets_what_a_self_registered_one_does_not(
+    member_client: Client, notes: Resource, resource: str, scope: str
+) -> None:
+    if resource != NOTES:
+        open_resource(resource, OUR_SITES)
+    issued = create_confidential_client(
+        "Notes web", ["https://app.example.com/callback"], actor="test"
     )
-    assert exchange_code(member_client, dcr_client, code, verifier).status_code == 200
+    OAuthClient.objects.filter(pk=issued.client.pk).update(site_resource=notes)
+    code, verifier = obtain_authorization_code(
+        member_client, issued.client, resource=resource, scope=scope
+    )
+    response = exchange_code(
+        member_client, issued.client, code, verifier, client_secret=issued.secret
+    )
+    assert response.status_code == 200, response.content
 
 
 # --- row 6: what stops a member stops here too ---------------------------------------------------
@@ -566,7 +587,7 @@ def admin_form(url: str, access: str) -> dict[str, str]:
 
 def test_admin_chooses_the_value_and_records_it(logged_in_client: Client) -> None:
     add = reverse("admin:oauth_resource_add")
-    assert "아직 효과가 없습니다" in logged_in_client.get(add).content.decode()
+    assert "사이트 리소스가 이어져 있고" in logged_in_client.get(add).content.decode()
 
     assert logged_in_client.post(add, admin_form(NOTES, ALL_APPS)).status_code == 302
     created = Resource.objects.get(url=NOTES)

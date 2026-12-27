@@ -21,6 +21,7 @@ from tests.conftest import (
     exchange_code,
     obtain_authorization_code,
     obtain_tokens,
+    take_members,
     use_https,
 )
 
@@ -32,9 +33,7 @@ def members_proxy(db: None, signing_key: SigningKey) -> tuple[OAuthClient, str]:
     issued = create_confidential_client(
         "Foresight", ["https://news.sandcorp.co.kr/callback"], actor="test"
     )
-    OAuthClient.objects.filter(pk=issued.client.pk).update(allows_members=True)
-    issued.client.refresh_from_db()
-    return issued.client, issued.secret
+    return take_members(issued.client), issued.secret
 
 
 def member_code(member_client: Client, app: OAuthClient) -> str:

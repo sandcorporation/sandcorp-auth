@@ -5,10 +5,10 @@ login linked to the owner account. A session is *strong* when it passed password
 `STEP_UP_SECONDS`; the mark lives in the session (`mark_strong`), set only by the password +
 TOTP login and dropped by a social login.
 
-Without a strong session the owner gets only a member-level grant (`member_level`: a client
-marked `allows_members`, scopes within `member_scopes(resource)`). That is narrower than what a
-member may get: a resource's opening to self-registered apps (`all_apps`, #231,
-`services.members.client_accepts_members`) does not count for the owner.
+Without a strong session the owner gets only a member-level grant (`member_level`: from a
+client the administrator registered, what a member could get, scopes within
+`member_scopes(resource)`). That is narrower than what a member may get: a self-registered
+client always asks for a step-up, whatever its resource is open to.
 Everything else — the admin screens, owner-only clients and scopes — sends the owner to the
 password + TOTP screen first (step-up) and back afterwards. Codes and refresh tokens issued in
 such a session are marked `via_social`, and their tokens carry `amr: ["fed"]`. Those from a
@@ -29,7 +29,7 @@ from django.http import HttpRequest
 
 from adapters.clock import get_clock
 from oauth.models import Client, Resource
-from services.members import client_accepts_members_by_resource, is_member, member_scopes
+from services.members import client_accepts_members, is_member, member_scopes
 
 STRONG_AUTH_KEY: Final = "accounts.strong_auth_at"
 PASSKEY_AUTH_KEY: Final = "accounts.passkey_auth_at"
@@ -116,18 +116,18 @@ def passkey_session(request: HttpRequest, client: Client) -> bool:
 
 
 def member_level(client: Client, scopes: list[str], resource: Resource) -> bool:
-    """True when this grant is one the owner may take without a strong session: the client is
-    marked `allows_members` and every scope is a member scope for `resource`."""
-    return client.allows_members and set(scopes) <= member_scopes(resource)
-
-
-def member_level_by_resource(client: Client, scopes: list[str], resource: Resource) -> bool:
-    """The decision of spec #233 for a weak owner session (rows 7-8), to replace `member_level`
-    in deploy B (#236); only `manage.py compare_member_rules` calls it yet. With a client the
-    administrator registered, what a member could get
-    (`client_accepts_members_by_resource`); with a self-registered one, nothing (step-up)."""
+    """True when this grant is one the owner may take without a strong session (rows 7-8 of
+    spec #233): the decision every login uses. With a client the administrator registered, what
+    a member could get (`client_accepts_members` and `member_scopes`); with a self-registered
+    one, nothing (step-up)."""
     return (
         client.registered_via == Client.Via.ADMIN
-        and client_accepts_members_by_resource(client, scopes, resource)
+        and client_accepts_members(client, scopes, resource)
         and set(scopes) <= member_scopes(resource)
     )
+
+
+def member_level_by_mark(client: Client, scopes: list[str], resource: Resource) -> bool:
+    """Not a login's decision: what logins decided before #236, by the client's
+    `allows_members` mark. Only `manage.py compare_member_rules` calls it."""
+    return client.allows_members and set(scopes) <= member_scopes(resource)

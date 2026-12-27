@@ -1,7 +1,8 @@
-"""The old member decision beside the new one (#235, spec #233), over what is in the database
-now. Read only. No rule is written here: the outcomes come from the functions `/authorize` and
-`/token` call (`services.members`, `services.step_up`), the old ones and the ones deploy B
-(#236) puts in their place. Deploy C deletes this module with the command.
+"""The old member decision beside the one logins use (#235, spec #233), over what is in the
+database now. Read only. No rule is written here: the outcomes come from the functions
+`/authorize` and `/token` call (`services.members`, `services.step_up`) and from the ones they
+called before #236 (`…_by_mark`), which the previous release still does. Deploy C deletes this
+module with the command.
 
 Compared: every active client that can send someone to `/authorize` × every resource (the login
 info resource also without a `resource` parameter) × the scope bundles it may ask of it × the
@@ -68,12 +69,12 @@ def outcomes(
         return "받음", "받음"
     if account == "member":
         return (
+            _member(client, scopes, resource, members.client_accepts_members_by_mark),
             _member(client, scopes, resource, members.client_accepts_members),
-            _member(client, scopes, resource, members.client_accepts_members_by_resource),
         )
     return (
+        "받음" if step_up.member_level_by_mark(client, scopes, resource) else "step-up",
         "받음" if step_up.member_level(client, scopes, resource) else "step-up",
-        "받음" if step_up.member_level_by_resource(client, scopes, resource) else "step-up",
     )
 
 

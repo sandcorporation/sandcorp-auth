@@ -4,12 +4,11 @@ a client logs people into.
 Only a client the administrator registered for people (confidential or public) is linked, to at
 most one resource, never to the login info resource (`USERINFO_RESOURCE`), which many sites
 share. The operator links them one by one (`manage.py clients site-resource`, or the admin);
-nothing links by name or address. A client only the owner uses stays unlinked: once linked, it
-opens together with its resource whenever that resource's 「일반 사용자 허용」 is raised. A linked
-resource cannot be deleted (`PROTECT`).
+nothing links by name or address. A client of a site only the owner uses is not linked to a
+resource AI apps share — it would open to members when that resource does — but to a resource of
+the site's own, left closed. A linked resource cannot be deleted (`PROTECT`).
 
-No login reads the link yet. `services.members.client_accepts_members_by_resource` does, and only
-`manage.py compare_member_rules` calls that.
+An unlinked client takes no member (`services.members.client_accepts_members`).
 """
 
 from typing import Final
@@ -21,8 +20,9 @@ from services.oidc import USERINFO_RESOURCE
 # For the command help. The admin (`Client.site_resource` help text) and docs/operations.md say
 # the same.
 OWNER_ONLY_WARNING: Final = (
-    "대표만 쓰는 클라이언트는 잇지 않는다. 이어 두면 그 리소스의 「일반 사용자 허용」을 올릴 때 "
-    "함께 열린다(AI 앱과 사이트의 관리 화면이 한 리소스를 함께 쓰는 경우)."
+    "대표만 쓰는 사이트의 클라이언트는 AI 앱과 함께 쓰는 리소스에 잇지 않는다. "
+    "사이트용 리소스를 따로 만들어 닫힘으로 두고 거기에 잇는다. 함께 쓰는 리소스에 이으면 "
+    "그 리소스를 일반 사용자에게 열 때 이 사이트의 로그인도 함께 열린다."
 )
 
 

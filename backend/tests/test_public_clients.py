@@ -13,7 +13,8 @@ from django.test import Client
 
 from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
-from oauth.models import SigningKey
+from oauth.models import Resource, SigningKey
+from services.members import ALLOWS_MEMBERS_NOTICE
 from services.public_clients import create_public_client
 from tests.conftest import (
     FrozenClock,
@@ -28,6 +29,7 @@ from tests.test_oidc import OWNER_EMAIL, set_profile, verify_id_token
 pytestmark = pytest.mark.django_db
 
 CALLBACK = "http://127.0.0.1:8090/auth/callback"
+SITE_API = "https://app.example.com/api"
 LOGIN_INFO = "openid email profile"
 
 
@@ -120,16 +122,19 @@ def test_the_mark_is_only_for_admin_public_clients(dcr_client: OAuthClient) -> N
         dcr_client.save(update_fields=["allows_login_info"])
 
 
-def test_members_need_the_members_mark(member_client: Client, app: OAuthClient) -> None:
+def test_members_need_a_site_resource_the_old_mark_is_not_enough(member_client: Client) -> None:
+    app, out = create_public("--login-info", "--allow-members")
+    assert app.allows_members is True and ALLOWS_MEMBERS_NOTICE in out
     use_https(member_client)
     url = "/authorize?" + login_info_query(app)
     assert redirect_error(member_client.get(url)) == "access_denied"
 
 
-def test_marked_client_with_allow_members_logs_a_member_in(
+def test_a_sites_public_client_logs_a_member_in(
     member_client: Client, member: User, signing_key: SigningKey
 ) -> None:
-    app = create_public("--login-info", "--allow-members")[0]
+    Resource.objects.create(name="Site", url=SITE_API, member_access="our_sites")
+    app = create_public("--login-info", "--site-resource", SITE_API)[0]
     code, verifier = obtain_authorization_code(member_client, app, resource=None, scope=LOGIN_INFO)
     response = exchange_code(member_client, app, code, verifier)
     assert response.status_code == 200, response.content

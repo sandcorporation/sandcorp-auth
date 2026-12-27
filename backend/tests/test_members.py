@@ -25,6 +25,7 @@ from oauth.models import Client as OAuthClient
 from oauth.tokens import SandcorpTokenGenerator
 from services.confidential_clients import create_confidential_client
 from services.members import (
+    ALLOWS_MEMBERS_NOTICE,
     MEMBER_SUB_PATTERN,
     ExternalProfile,
     IdentityTaken,
@@ -46,7 +47,10 @@ from tests.conftest import (
     exchange_code,
     make_member,
     obtain_authorization_code,
+    open_to_self_registered,
     refresh,
+    stop_taking_members,
+    take_members,
     use_https,
 )
 from tests.reference_validator import (
@@ -71,18 +75,14 @@ Proxy = tuple[OAuthClient, str]
 @pytest.fixture
 def members_app(dcr_client: OAuthClient, signing_key: SigningKey) -> OAuthClient:
     """A public client that allows members."""
-    OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
-    dcr_client.refresh_from_db()
-    return dcr_client
+    return take_members(dcr_client)
 
 
 @pytest.fixture
 def members_proxy(db: None, signing_key: SigningKey) -> Proxy:
     """A confidential client (an app that signs members in with OpenID Connect)."""
     issued = create_confidential_client("Sandcorp Flow", [PROXY_CALLBACK], actor="test")
-    OAuthClient.objects.filter(pk=issued.client.pk).update(allows_members=True)
-    issued.client.refresh_from_db()
-    return issued.client, issued.secret
+    return take_members(issued.client), issued.secret
 
 
 def redirect_error(response: TestResponse) -> str:
@@ -263,7 +263,7 @@ def test_member_consent_says_none_for_a_value_the_account_lacks(
 def test_member_consent_hides_the_cimd_client_id(
     member_client: Client, cimd_client: OAuthClient, signing_key: SigningKey
 ) -> None:
-    OAuthClient.objects.filter(pk=cimd_client.pk).update(allows_members=True)
+    open_to_self_registered(PORTFOLIO, "login")
     use_https(member_client)
     url = "/authorize?" + authorize_query(cimd_client, scope="login")
     page = member_client.get(url).content.decode()
@@ -387,7 +387,7 @@ def test_code_is_refused_if_the_client_stopped_allowing_members(
     member_client: Client, members_app: OAuthClient
 ) -> None:
     code, verifier = obtain_authorization_code(member_client, members_app, scope="login")
-    OAuthClient.objects.filter(pk=members_app.pk).update(allows_members=False)
+    stop_taking_members(members_app)
     response = exchange_code(member_client, members_app, code, verifier)
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_grant"
@@ -398,7 +398,7 @@ def test_refresh_is_refused_if_the_client_stopped_allowing_members(
 ) -> None:
     code, verifier = obtain_authorization_code(member_client, members_app, scope="login")
     tokens = exchange_code(member_client, members_app, code, verifier).json()
-    OAuthClient.objects.filter(pk=members_app.pk).update(allows_members=False)
+    stop_taking_members(members_app)
     response = refresh(member_client, members_app, tokens["refresh_token"])
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_grant"
@@ -412,7 +412,7 @@ def test_token_generator_never_signs_owner_scopes_for_a_member(
         SandcorpTokenGenerator().generate(
             "authorization_code", members_app, member, "admin", resource=resource
         )
-    OAuthClient.objects.filter(pk=members_app.pk).update(allows_members=False)
+    stop_taking_members(members_app)
     members_app.refresh_from_db()
     with pytest.raises(RuntimeError):
         SandcorpTokenGenerator().generate(
@@ -467,6 +467,7 @@ def test_clients_command_turns_members_on_and_off(dcr_client: OAuthClient) -> No
     call_command("clients", "members", f"--client-id={dcr_client.client_id}", "--allow", stdout=out)
     dcr_client.refresh_from_db()
     assert dcr_client.allows_members is True
+    assert ALLOWS_MEMBERS_NOTICE in out.getvalue()
     event = AuditEvent.objects.get(kind="client.members_changed")
     assert event.detail == {"client_id": dcr_client.client_id, "allows_members": True}
 
@@ -494,6 +495,7 @@ def test_create_confidential_can_allow_members(db: None) -> None:
     created = OAuthClient.objects.get(name="Sandcorp Flow")
     assert created.allows_members is True
     assert "allows_members: on" in out.getvalue()
+    assert ALLOWS_MEMBERS_NOTICE in out.getvalue()
 
 
 def test_new_clients_do_not_allow_members(dcr_client: OAuthClient) -> None:
@@ -508,3 +510,6 @@ def test_admin_change_form_has_the_members_switch(
     response = logged_in_client.get(f"/{settings.ADMIN_PATH}oauth/client/{dcr_client.pk}/change/")
     assert response.status_code == 200
     assert b'name="allows_members"' in response.content
+    page = response.content.decode()
+    assert "옛 일반 사용자 허용(효과 없음)" in page
+    assert "로그인에 효과가 없습니다" in page
