@@ -103,11 +103,11 @@ def test_allow_issues_a_hashed_code_bound_to_a_consent(
 
 
 def test_live_consent_is_reused_without_asking(
-    logged_in_client: Client, dcr_client: OAuthClient
+    logged_in_client: Client, cimd_client: OAuthClient
 ) -> None:
-    obtain_authorization_code(logged_in_client, dcr_client, scope="admin login")
+    obtain_authorization_code(logged_in_client, cimd_client, scope="admin login")
 
-    response = logged_in_client.get(authorize(logged_in_client, dcr_client, scope="login"))
+    response = logged_in_client.get(authorize(logged_in_client, cimd_client, scope="login"))
 
     assert response.status_code == 302
     assert "code" in redirect_query(response["Location"])
@@ -116,10 +116,10 @@ def test_live_consent_is_reused_without_asking(
 
 
 def test_wider_scope_asks_again_and_replaces_the_consent(
-    logged_in_client: Client, dcr_client: OAuthClient
+    logged_in_client: Client, cimd_client: OAuthClient
 ) -> None:
-    obtain_authorization_code(logged_in_client, dcr_client, scope="login")
-    url = authorize(logged_in_client, dcr_client, scope="admin")
+    obtain_authorization_code(logged_in_client, cimd_client, scope="login")
+    url = authorize(logged_in_client, cimd_client, scope="admin")
 
     page = logged_in_client.get(url)
     assert page.status_code == 200

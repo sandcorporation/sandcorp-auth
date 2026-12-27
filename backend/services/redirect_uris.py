@@ -26,6 +26,12 @@ def valid_redirect_uri(uri: object) -> bool:
     return parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
 
 
+def loopback_redirect_uri(uri: str) -> bool:
+    """Whether a redirect URI points at this device: its host is one of `LOOPBACK_HOSTS`,
+    in any case, over http or https."""
+    return urlsplit(uri).hostname in LOOPBACK_HOSTS
+
+
 def redirect_uri_matches(requested: str, registered: str) -> bool:
     """Whether a `redirect_uri` sent to /authorize matches one the client registered.
 
