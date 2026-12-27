@@ -29,7 +29,7 @@ from django.http import HttpRequest
 
 from adapters.clock import get_clock
 from oauth.models import Client, Resource
-from services.members import is_member, member_scopes
+from services.members import client_accepts_members_by_resource, is_member, member_scopes
 
 STRONG_AUTH_KEY: Final = "accounts.strong_auth_at"
 PASSKEY_AUTH_KEY: Final = "accounts.passkey_auth_at"
@@ -119,3 +119,15 @@ def member_level(client: Client, scopes: list[str], resource: Resource) -> bool:
     """True when this grant is one the owner may take without a strong session: the client is
     marked `allows_members` and every scope is a member scope for `resource`."""
     return client.allows_members and set(scopes) <= member_scopes(resource)
+
+
+def member_level_by_resource(client: Client, scopes: list[str], resource: Resource) -> bool:
+    """The decision of spec #233 for a weak owner session (rows 7-8), to replace `member_level`
+    in deploy B (#236); only `manage.py compare_member_rules` calls it yet. With a client the
+    administrator registered, what a member could get
+    (`client_accepts_members_by_resource`); with a self-registered one, nothing (step-up)."""
+    return (
+        client.registered_via == Client.Via.ADMIN
+        and client_accepts_members_by_resource(client, scopes, resource)
+        and set(scopes) <= member_scopes(resource)
+    )

@@ -72,7 +72,7 @@ from services.members import (
     check_member_grant,
     is_member,
 )
-from services.oidc import LOGIN_INFO_SCOPES, OPENID, USERINFO_RESOURCE
+from services.scope_request import ScopeRequestRefused, asked_resources, check_scope_request
 from services.signing import random_token
 from services.step_up import member_level
 
@@ -109,10 +109,10 @@ def hash_code(code: str) -> str:
 
 def requested_resource(request: OAuth2Request) -> Resource:
     """The one `resource` asked for; without one, an OpenID Connect request (scope `openid`)
-    gets the internal login info resource (`services.oidc.USERINFO_RESOURCE`)."""
-    values: list[str] = request.payload.datalist.get("resource", [])
-    if not values and OPENID in str(request.payload.scope or "").split():
-        values = [USERINFO_RESOURCE]
+    gets the internal login info resource (`services.scope_request.asked_resources`)."""
+    values = asked_resources(
+        request.payload.datalist.get("resource", []), str(request.payload.scope or "").split()
+    )
     if len(values) != 1:
         raise InvalidTargetError("Exactly one 'resource' is required.")
     resource = Resource.objects.filter(url=values[0]).first()
@@ -122,25 +122,15 @@ def requested_resource(request: OAuth2Request) -> Resource:
 
 
 def requested_scopes(request: OAuth2Request, client: Client, resource: Resource) -> list[str]:
-    """The requested scope names (sorted, distinct). Each belongs to `resource`, or is a login
-    info scope (`services.oidc`) asked for with `openid` by a confidential client or a public
-    one the owner marked for login info (ADR 0007); besides
-    those, at least one scope of `resource`."""
+    """The requested scope names (sorted, distinct); `invalid_scope` unless the client may ask
+    them of `resource` (`services.scope_request.check_scope_request`)."""
     names = sorted(set(str(request.payload.scope or "").split()))
-    if not names:
-        raise InvalidScopeError("'scope' is required.")
-    login_info = LOGIN_INFO_SCOPES.intersection(names)
-    if login_info:
-        if OPENID not in login_info:
-            raise InvalidScopeError("'profile' and 'email' need 'openid'.")
-        if client.is_public and not client.public_login_info:
-            raise InvalidScopeError("Login info scopes are for confidential clients only.")
-    own = set(names) if resource.url == USERINFO_RESOURCE else set(names) - login_info
-    if not own:
-        raise InvalidScopeError(f"'scope' needs a scope of {resource.url}.")
-    known = set(resource.scopes.filter(name__in=own).values_list("name", flat=True))
-    if known != own:
-        raise InvalidScopeError(f"Scopes not in {resource.url}: {sorted(own - known)}")
+    try:
+        check_scope_request(
+            names, client, resource.url, resource.scopes.values_list("name", flat=True)
+        )
+    except ScopeRequestRefused as refused:
+        raise InvalidScopeError(str(refused)) from None
     return names
 
 
