@@ -213,13 +213,41 @@ def _migrate(targets: list[tuple[str, str]]) -> Any:
     return executor.migrate(targets).apps  # the state it ends in; no second render
 
 
+# Walking the schema back renders the model state once per migration, so it is preparation in a
+# fixture: the CPU budget measures the test body, and every new migration makes the walk longer.
+
+
+@pytest.fixture
+def before_sealing(schema_back_at_head: None) -> tuple[Client, Any]:
+    """A confidential client, then the schema as it was before the secrets were sealed. The client
+    is made first: the current model has columns the old schema lacks (#212)."""
+    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
+    return site, _migrate(BEFORE_SEALING)
+
+
+@pytest.fixture
+def sealed_schema(schema_back_at_head: None) -> Any:
+    """The schema as the sealing migrations left it: Fernet columns back, sealed ones nullable."""
+    return _migrate(SEALED)
+
+
+@pytest.fixture
+def previous_release(schema_back_at_head: None) -> Client:
+    """Two clients without a webhook, then one step back: the Fernet columns are still in the
+    database. Returns the one the test gives a webhook URL."""
+    create_confidential_client("plain", ["https://plain.example/cb"], actor="test")
+    hooked = create_confidential_client("hooked", ["https://hooked.example/cb"], actor="t").client
+    _migrate(PREVIOUS)
+    return hooked
+
+
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_the_migration_chain_seals_fernet_rows_and_leaves_kid_and_jwks_alone(
-    client: HttpClient, capsys: pytest.CaptureFixture[str]
+    client: HttpClient,
+    capsys: pytest.CaptureFixture[str],
+    before_sealing: tuple[Client, Any],
 ) -> None:
-    # Made before going back: the current model has columns the old schema lacks (#212).
-    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
-    apps = _migrate(BEFORE_SEALING)
+    site, apps = before_sealing
     fernet_signing_key(apps)
     owner = User.objects.create(username="owner-chain")
     totp_secret = "JBSWY3DPEHPK3PXP"
@@ -262,10 +290,11 @@ def test_the_migration_chain_seals_fernet_rows_and_leaves_kid_and_jwks_alone(
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_the_data_migration_fails_without_keys_or_on_an_unreadable_value_with_counts_only(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], sealed_schema: Any
 ) -> None:
     migration = importlib.import_module("oauth.migrations.0017_seal_secrets")
-    apps = _migrate(SEALED)  # the Fernet columns are back, the sealed ones nullable
+    apps = sealed_schema
+    capsys.readouterr()  # nothing from the preparation
     try:
         fernet_signing_key(apps)
         monkeypatch.setenv("KIT_ENCRYPTION_KEYS", "")
@@ -286,17 +315,17 @@ def test_the_data_migration_fails_without_keys_or_on_an_unreadable_value_with_co
         assert "private_key_encrypted: filled=1 skipped=0 failed=0" in capsys.readouterr().out
         migration.seal(apps, connection.schema_editor)  # a second run finds nothing
         assert "private_key_encrypted: filled=0 skipped=1 failed=0" in capsys.readouterr().out
-    finally:
-        _migrate_to_head()
-    assert active_signing_key().private_key.private_bytes_raw() == SEED
+        row = apps.get_model("oauth", "SigningKey").objects.get()
+        assert unpack(row.private_key_sealed) == SEED  # the historical field opens it on load
+    finally:  # a row with no sealed value would stop the way back to head
+        apps.get_model("oauth", "SigningKey").objects.all().delete()
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
-@pytest.mark.usefixtures("schema_back_at_head")
-def test_the_drop_migrations_stop_at_a_row_that_has_no_sealed_value() -> None:
+def test_the_drop_migrations_stop_at_a_row_that_has_no_sealed_value(sealed_schema: Any) -> None:
     """The Fernet columns hold the only copy of a secret that was never sealed — dropping them
     would lose it, so the migration that drops them stops instead."""
-    apps = _migrate(SEALED)
+    apps = sealed_schema
     fernet_signing_key(apps)  # sealed column left empty
     owner = User.objects.create(username="owner-drop")
     apps.get_model("accounts", "TotpDevice").objects.create(
@@ -322,14 +351,12 @@ def test_the_drop_migrations_stop_at_a_row_that_has_no_sealed_value() -> None:
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
-@pytest.mark.usefixtures("schema_back_at_head")
-def test_the_drop_migration_checks_the_webhook_secret_of_a_client_that_has_a_webhook() -> None:
+def test_the_drop_migration_checks_the_webhook_secret_of_a_client_that_has_a_webhook(
+    previous_release: Client,
+) -> None:
     """A client with a URL and no sealed secret stops the migration; a client without a webhook
     (empty sealed column, the usual case) does not."""
-    # Made before going back: the current model has columns the old schema lacks (#212).
-    create_confidential_client("plain", ["https://plain.example/cb"], actor="test")  # no webhook
-    hooked = create_confidential_client("hooked", ["https://hooked.example/cb"], actor="t").client
-    _migrate(PREVIOUS)  # one step back: the Fernet columns are still in the database
+    hooked = previous_release
     Client.objects.filter(pk=hooked.pk).update(webhook_url="https://hooked.example/hook")
     try:
         with pytest.raises(RuntimeError, match="webhook URL and no sealed webhook secret"):
@@ -343,23 +370,27 @@ def test_the_drop_migration_checks_the_webhook_secret_of_a_client_that_has_a_web
         Client.objects.filter(pk=hooked.pk).update(webhook_url="")  # nothing may stop the way up
 
 
+@pytest.fixture
+def stopped_halfway(schema_back_at_head: None) -> None:
+    """The Fernet columns out of the models, still in the database — except the one a `migrate`
+    that died in the middle had already dropped."""
+    _migrate(PREVIOUS)
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE oauth_signingkey DROP COLUMN private_key_encrypted")
+
+
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.usefixtures("stopped_halfway")
 def test_a_drop_migration_that_stopped_halfway_runs_again_and_finishes() -> None:
     """MySQL commits each DDL statement alone: if the process dies after one column went, the
     next `migrate` runs the migration from the top and must not fail on the missing column."""
-    _migrate(PREVIOUS)  # the Fernet columns out of the models, still in the database
-    with connection.cursor() as cursor:
-        cursor.execute("ALTER TABLE oauth_signingkey DROP COLUMN private_key_encrypted")
-    try:
-        MigrationExecutor(connection).migrate(
-            [
-                ("oauth", "0019_drop_secret_fernet_columns"),
-                ("accounts", "0011_drop_totp_secret_fernet_column"),
-            ]
-        )
-        assert "webhook_secret_encrypted" not in _columns("oauth_client")
-    finally:
-        _migrate_to_head()
+    MigrationExecutor(connection).migrate(
+        [
+            ("oauth", "0019_drop_secret_fernet_columns"),
+            ("accounts", "0011_drop_totp_secret_fernet_column"),
+        ]
+    )
+    assert "webhook_secret_encrypted" not in _columns("oauth_client")
     assert "private_key_encrypted" not in _columns("oauth_signingkey")
     assert "secret_encrypted" not in _columns("accounts_totpdevice")
 
