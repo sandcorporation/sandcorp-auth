@@ -12,10 +12,8 @@ import json
 import re
 
 import pytest
-from django.apps.registry import Apps
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, transaction
-from django.db.migrations.loader import MigrationLoader
 from django.db.models import ProtectedError
 from django.test import Client
 from django.urls import reverse
@@ -26,7 +24,11 @@ from oauth.models import Client as OAuthClient
 from oauth.models import Resource, Scope
 from services.machine_clients import create_machine_client
 from services.oidc import USERINFO_RESOURCE
-from tests.conftest import unlink_site, unlinked_confidential_client, unlinked_public_client
+from tests.conftest import (
+    closed_confidential_client,
+    closed_public_client,
+    unlink_site,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -45,11 +47,16 @@ def shop(db: None) -> Resource:
 
 
 def confidential(name: str = "Shop admin") -> OAuthClient:
-    return unlinked_confidential_client(name, [CALLBACK]).client
+    """An inactive one with no site resource: the only kind the database lets be without."""
+    app = closed_confidential_client(name, [CALLBACK]).client
+    unlink_site(app)
+    return app
 
 
 def public() -> OAuthClient:
-    return unlinked_public_client("Shop desktop", [LOOPBACK], login_info=False)
+    app = closed_public_client("Shop desktop", [LOOPBACK], login_info=False)
+    unlink_site(app)
+    return app
 
 
 def site_of(app: OAuthClient) -> str | None:
@@ -280,57 +287,3 @@ def test_the_database_keeps_the_link_off_other_clients(shop: Resource) -> None:
     app = create_machine_client("Shop batch", SHOP, ["login"], actor="test").client
     with pytest.raises(IntegrityError), transaction.atomic():
         OAuthClient.objects.filter(pk=app.pk).update(site_resource=shop)
-
-
-# --- the previous release, which does not know the column --------------------------------------
-
-PREVIOUS = ("oauth", "0023_resource_member_access")
-
-
-@pytest.fixture(scope="module")
-def previous_release() -> Apps:
-    """The models of the release before this one (its migration state), used against the schema
-    of this one. A fixture: rendering them is not part of any test body."""
-    apps: Apps = MigrationLoader(None).project_state(PREVIOUS).apps  # from the files alone
-    apps.get_models()
-    return apps
-
-
-@pytest.mark.parametrize(
-    ("via", "extra"),
-    [
-        ("dcr", {}),
-        ("cimd", {"metadata_document": {"client_name": "x"}}),
-    ],
-)
-def test_the_previous_release_registers_clients(
-    previous_release: Apps, via: str, extra: dict[str, object]
-) -> None:
-    old_client = previous_release.get_model("oauth", "Client")
-    assert "site_resource" not in {field.name for field in old_client._meta.get_fields()}
-    created = old_client.objects.create(
-        client_id=f"https://{via}.example.com/client.json",
-        name=via,
-        redirect_uris=[CALLBACK],
-        registered_via=via,
-        created_at=timezone.now(),
-        **extra,
-    )
-    again = old_client.objects.get(pk=created.pk)
-    again.name = "renamed"
-    again.save()  # a CIMD refresh writes the whole row
-    found = OAuthClient.objects.get(pk=created.pk)
-    assert (found.name, found.site_resource) == ("renamed", None)
-    assert old_client.objects.get(pk=created.pk).allows_members is False  # the kept column
-
-
-def test_the_previous_release_saving_a_linked_client_keeps_the_link(
-    shop: Resource, previous_release: Apps
-) -> None:
-    app = confidential()
-    link(app, f"--resource={SHOP}")
-    old_client = previous_release.get_model("oauth", "Client")
-    seen = old_client.objects.get(pk=app.pk)
-    seen.allows_members = True
-    seen.save()  # the admin change form of the previous release writes every field it knows
-    assert site_of(app) == SHOP

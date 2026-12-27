@@ -194,7 +194,11 @@ docker exec -it sandcorp-auth-web-1 python manage.py resources member-access --r
 
 ### 이전 이미지로 되돌리기(일반 사용자 판정)
 
-#237·#244의 배포 뒤에는 #236의 이미지(배포 B)로 되돌릴 수 있다(`ROLLBACK_SHA`, `docs/ops/offhost-build.md`). 되돌린 동안에는 사이트 리소스 없이 클라이언트를 만들지 않는다.
+#238·#245의 배포(D, 마이그레이션 `oauth.0028`·`0029`) 뒤에는 #237·#244의 이미지(배포 C)보다 앞선 이미지로는 되돌리지 않는다. 앞선 이미지는 지운 `allows_members` 칸을 읽는다. 배포 C의 이미지로는 되돌릴 수 있다(`ROLLBACK_SHA`, `docs/ops/offhost-build.md`).
+
+- `0028`이 `oauth_client_active_admin_has_site` 위반으로 멈춤: 이어지지 않은 활성 기밀·공개 클라이언트가 있다. 행과 칸은 그대로다. `manage clients site-resource`로 잇고 다시 배포한다.
+- `0028`이 기록 전에 끊김(다시 돌리면 `Duplicate check constraint name`): `SHOW CREATE TABLE oauth_client`에 제약이 있으면 새 이미지의 일회용 컨테이너(`docker run --rm --env-file <.env> <새 이미지>`)에서 `python manage.py migrate oauth 0028 --fake`.
+- `0029`가 기록 전에 끊김(다시 돌리면 `check that column/key exists`): 칸이 없으면 같은 방법으로 `migrate oauth 0029 --fake`.
 
 ### 감사 로그
 
@@ -558,7 +562,7 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 - 소셜 로그인으로 들어온 대표 세션은 `sub`=대표(`farrar142`)로 **일반 사용자가 받을 수 있는 요청만** 받는다: 관리자가 등록한 클라이언트에서 일반 사용자가 받을 수 있고(사이트 리소스와 요청한 리소스가 열려 있음) 스코프가 그 리소스의 일반 사용자 스코프 안(스스로 등록한 AI 앱(#231)은 늘 step-up이다). 그런 코드·토큰에는 `amr: ["fed"]`가 실린다(사이트 규칙 `docs/resource-server-token-validation.md` T12·A4).
 - 관리 화면(`/<DJANGO_ADMIN_PATH>`), 대표 전용 클라이언트·스코프(`admin`·`editor`, 일반 사용자를 받지 않는 클라이언트의 `login` 등), 「내 계정」의 연결·해제는 **최근 비밀번호+TOTP**가 있어야 열린다. 소셜 세션이면 비밀번호+TOTP 화면(`/login?next=…`)으로 보낸 뒤 원래 곳으로 돌아온다.
 - 「최근」은 그 세션이 비밀번호+TOTP를 거친 뒤 `SESSION_AGE_SECONDS`(기본 7일) 안. 소셜 로그인은 이 표시를 지운다. 배포 직후에는 기존 세션에 표시가 없으므로 관리 화면에서 한 번 더 비밀번호+TOTP를 묻는다.
-- 소셜 세션 코드로 받은 리프레시 토큰은 갱신해도 `amr: ["fed"]`이고, 사이트 리소스 이음을 풀거나 리소스의 값을 내리면 `/token`에서 `invalid_grant`.
+- 소셜 세션 코드로 받은 리프레시 토큰은 갱신해도 `amr: ["fed"]`이고, 그 사이 일반 사용자를 받지 않는 사이트 리소스로 바꾸거나 리소스의 값을 내리면 `/token`에서 `invalid_grant`.
 
 
 ## 14. sandcorp-kit(공용 Django 키트, #163)

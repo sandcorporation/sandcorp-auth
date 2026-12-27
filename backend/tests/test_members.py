@@ -40,6 +40,7 @@ from tests.conftest import (
     PORTFOLIO,
     FrozenClock,
     authorize_query,
+    closed_confidential_client,
     exchange_code,
     make_member,
     obtain_authorization_code,
@@ -47,7 +48,6 @@ from tests.conftest import (
     refresh,
     stop_taking_members,
     take_members,
-    unlinked_confidential_client,
     use_https,
 )
 from tests.reference_validator import (
@@ -78,7 +78,7 @@ def members_app(dcr_client: OAuthClient, signing_key: SigningKey) -> OAuthClient
 @pytest.fixture
 def members_proxy(db: None, signing_key: SigningKey) -> Proxy:
     """A confidential client (an app that signs members in with OpenID Connect)."""
-    issued = unlinked_confidential_client("Sandcorp Flow", [PROXY_CALLBACK], actor="test")
+    issued = closed_confidential_client("Sandcorp Flow", [PROXY_CALLBACK], actor="test")
     return take_members(issued.client), issued.secret
 
 

@@ -596,8 +596,11 @@ def take_members(app: OAuthClient) -> OAuthClient:
 
 
 def stop_taking_members(app: OAuthClient) -> None:
-    """Unlink the site resource `take_members` set."""
-    OAuthClient.objects.filter(pk=app.pk).update(site_resource=None)
+    """Move `app` off the site `take_members` linked, onto a closed one: a link is changed,
+    never cleared (#244, #245)."""
+    site = a_site_resource()
+    Resource.objects.filter(pk=site.pk).update(member_access="closed")
+    OAuthClient.objects.filter(pk=app.pk).update(site_resource=site)
 
 
 TEST_SITE = "https://site.example.com/api"
@@ -610,28 +613,35 @@ def a_site_resource() -> Resource:
 
 
 def unlink_site(app: OAuthClient) -> None:
-    """Take the site resource off `app` behind the services' back: no command or screen can
-    (#244), but such a row is there from before."""
-    OAuthClient.objects.filter(pk=app.pk).update(site_resource=None)
-    app.site_resource = None
+    """Turn `app` off and take its site resource away behind the services' back: no command or
+    screen can (#244), but such a row is there from before. The database keeps an active one
+    linked (#245)."""
+    OAuthClient.objects.filter(pk=app.pk).update(active=False, site_resource=None)
+    app.active, app.site_resource = False, None
 
 
-def unlinked_confidential_client(
+def without_a_site(app: OAuthClient) -> OAuthClient:
+    """`app` as the login decision would see it with no site resource. Not saved: the database
+    holds no such active row (#245)."""
+    found = OAuthClient.objects.get(pk=app.pk)
+    found.site_resource = None
+    return found
+
+
+def closed_confidential_client(
     name: str, redirect_uris: list[str], *, actor: str = "test", ip: str = ""
 ) -> IssuedClient:
-    """A confidential client with no site resource."""
-    issued = create_confidential_client(
+    """A confidential client of a closed site: it takes no member."""
+    return create_confidential_client(
         name, redirect_uris, site_resource=a_site_resource(), actor=actor, ip=ip
     )
-    unlink_site(issued.client)
-    return issued
 
 
-def unlinked_public_client(
+def closed_public_client(
     name: str, redirect_uris: list[str], *, login_info: bool, actor: str = "test", ip: str = ""
 ) -> OAuthClient:
-    """A public client with no site resource."""
-    app = create_public_client(
+    """A public client of a closed site: it takes no member."""
+    return create_public_client(
         name,
         redirect_uris,
         login_info=login_info,
@@ -639,8 +649,6 @@ def unlinked_public_client(
         actor=actor,
         ip=ip,
     )
-    unlink_site(app)
-    return app
 
 
 def open_to_self_registered(url: str, *scopes: str) -> None:

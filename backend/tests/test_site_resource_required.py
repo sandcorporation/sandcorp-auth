@@ -1,18 +1,16 @@
 """A client the administrator makes for people needs a site resource (#244, spec #233
 「반드시 잇기」, deploy C): the create commands and the admin add form, the change command and
-form, and `resources create`. No database constraint yet (deploy D, #245); the last tests put
-the one of the spec in by hand to see that this release works under it.
+form, and `resources create`. The last test walks all of them under the database constraint
+(#245, `tests/test_site_resource_constraint.py`).
 """
 
 import io
 import json
-from collections.abc import Iterator
 
 import pytest
 from django.conf import settings
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, connection, transaction
-from django.db.models import CheckConstraint, Q
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -27,8 +25,9 @@ from tests.conftest import (
     CIMD_URL,
     FakeHttp,
     cimd_document,
+    closed_confidential_client,
     register,
-    unlinked_confidential_client,
+    unlink_site,
 )
 
 pytestmark = pytest.mark.django_db
@@ -255,44 +254,32 @@ def test_the_admin_changes_the_link(
     assert saved(app) == ("renamed", True, BLOG)
 
 
-def unlinked(*, active: bool) -> OAuthClient:
-    """A client from before this release: made without a site resource, never linked."""
-    app = unlinked_confidential_client("Old admin", [CALLBACK]).client
-    OAuthClient.objects.filter(pk=app.pk).update(active=active)
-    app.active = active
+def unlinked() -> OAuthClient:
+    """An inactive client from before #244: made without a site resource, never linked."""
+    app = closed_confidential_client("Old admin", [CALLBACK]).client
+    unlink_site(app)
     return app
 
 
 def test_the_admin_edits_an_unlinked_inactive_client(logged_in_client: Client) -> None:
-    app = unlinked(active=False)
+    app = unlinked()
     response = logged_in_client.post(change_url(app), change_form(app, "", active=False))
     assert response.status_code == 302, response.content
     assert saved(app) == ("renamed", False, None)
 
 
-@pytest.mark.parametrize("was_active", [False, True])
-def test_the_admin_refuses_an_active_client_without_a_link(
-    logged_in_client: Client, was_active: bool
-) -> None:
-    """Turning it on; and keeping on one the previous release made during the deploy."""
-    app = unlinked(active=was_active)
+def test_the_admin_refuses_to_turn_on_a_client_without_a_link(logged_in_client: Client) -> None:
+    app = unlinked()
 
     response = logged_in_client.post(change_url(app), change_form(app, "", active=True))
 
     assert response.status_code == 200
     assert list(field_errors(response)) == ["site_resource"]
-    assert saved(app) == ("Old admin", was_active, None)
-
-
-def test_the_admin_turns_an_unlinked_client_off(logged_in_client: Client) -> None:
-    app = unlinked(active=True)
-    response = logged_in_client.post(change_url(app), change_form(app, "", active=False))
-    assert response.status_code == 302, response.content
-    assert saved(app) == ("renamed", False, None)
+    assert saved(app) == ("Old admin", False, None)
 
 
 def test_the_admin_links_and_turns_on_in_one_save(logged_in_client: Client, shop: Resource) -> None:
-    app = unlinked(active=False)
+    app = unlinked()
     response = logged_in_client.post(change_url(app), change_form(app, str(shop.pk), active=True))
     assert response.status_code == 302, response.content
     assert saved(app) == ("renamed", True, SHOP)
@@ -382,33 +369,11 @@ def test_resources_create_checks_what_the_admin_form_checks(name: str, url: str)
     assert AuditEvent.objects.count() == events
 
 
-# --- under the database constraint of deploy D (#245) -----------------------------------------
-
-# Spec #233: an active confidential or public client the administrator registered has a link.
-D_CONSTRAINT = CheckConstraint(
-    condition=Q(active=False)
-    | ~Q(registered_via="admin")
-    | ~Q(kind__in=["confidential", "public"])
-    | Q(site_resource__isnull=False),
-    name="preview_oauth_client_active_admin_has_site",
-)
+# --- under the database constraint (#245) -----------------------------------------------------
 
 
-@pytest.fixture
-def under_the_d_constraint(transactional_db: None) -> Iterator[None]:
-    """The constraint of #245 in the test database, taken out again however the test ends."""
-    with connection.schema_editor() as editor:
-        editor.add_constraint(OAuthClient, D_CONSTRAINT)
-    try:
-        yield
-    finally:
-        with connection.schema_editor() as editor:
-            editor.remove_constraint(OAuthClient, D_CONSTRAINT)
-
-
-@pytest.mark.django_db(transaction=True, serialized_rollback=True)
-def test_this_release_creates_changes_and_turns_off_under_the_d_constraint(
-    under_the_d_constraint: None, logged_in_client: Client, fake_http: FakeHttp
+def test_this_release_creates_changes_and_turns_off_under_the_constraint(
+    logged_in_client: Client, fake_http: FakeHttp
 ) -> None:
     browser = logged_in_client
     shop = Resource.objects.create(name="Shop", url=SHOP)
@@ -450,5 +415,5 @@ def test_this_release_creates_changes_and_turns_off_under_the_d_constraint(
         (second.pk, BLOG),
         (third.pk, BLOG),
     }
-    with pytest.raises(IntegrityError), transaction.atomic():  # the constraint is there
+    with pytest.raises(IntegrityError, match="active_admin_has_site"), transaction.atomic():
         OAuthClient.objects.filter(pk=second.pk).update(site_resource=None)

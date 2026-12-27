@@ -17,11 +17,11 @@ from services.withdrawal import withdraw_member
 from tests.conftest import (
     PKCE_VERIFIER,
     authorize_query,
+    closed_confidential_client,
     exchange_code,
     obtain_authorization_code,
     obtain_tokens,
     take_members,
-    unlinked_confidential_client,
     use_https,
 )
 
@@ -30,7 +30,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def members_proxy(db: None, signing_key: SigningKey) -> tuple[OAuthClient, str]:
-    issued = unlinked_confidential_client(
+    issued = closed_confidential_client(
         "Foresight", ["https://news.sandcorp.co.kr/callback"], actor="test"
     )
     return take_members(issued.client), issued.secret

@@ -13,8 +13,13 @@ from oauth.models import Resource, Scope
 from services.machine_clients import create_machine_client
 from services.members import check_member_grant, client_accepts_members
 from services.oidc import USERINFO_RESOURCE
+from services.site_resources import takes_site_resource
 from services.step_up import member_level
-from tests.conftest import unlinked_confidential_client, unlinked_public_client
+from tests.conftest import (
+    closed_confidential_client,
+    closed_public_client,
+    without_a_site,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -53,9 +58,9 @@ def a_client(
     login_info: bool = False,
 ) -> OAuthClient:
     if kind == "confidential":
-        app = unlinked_confidential_client(name, [CALLBACK], actor="test").client
+        app = closed_confidential_client(name, [CALLBACK], actor="test").client
     elif kind == "public":
-        app = unlinked_public_client(
+        app = closed_public_client(
             name, ["http://127.0.0.1:5123/callback"], login_info=login_info, actor="test"
         )
     elif kind == "machine":
@@ -69,6 +74,8 @@ def a_client(
             registered_via=kind,
             created_at=timezone.now(),
         )
+    if site is None and takes_site_resource(app):
+        return without_a_site(app)
     OAuthClient.objects.filter(pk=app.pk).update(site_resource=site)
     return OAuthClient.objects.get(pk=app.pk)
 

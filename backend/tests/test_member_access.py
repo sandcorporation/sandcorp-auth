@@ -27,14 +27,15 @@ from tests.conftest import (
     PKCE_VERIFIER,
     FakeProviders,
     authorize_query,
+    closed_confidential_client,
+    closed_public_client,
     ensure_terms_documents,
     exchange_code,
     make_member,
     obtain_authorization_code,
     refresh,
-    unlinked_confidential_client,
-    unlinked_public_client,
     use_https,
+    without_a_site,
 )
 from tests.fake_authenticator import FakeAuthenticator
 from tests.test_members import redirect_error
@@ -97,11 +98,11 @@ def generate(
 def admin_client(kind: str) -> OAuthClient:
     """A client the administrator made: confidential, public (loopback) or machine."""
     if kind == "confidential":
-        return unlinked_confidential_client(
+        return closed_confidential_client(
             "Notes web", ["https://app.example.com/callback"], actor="test"
         ).client
     if kind == "public":
-        return unlinked_public_client(
+        return closed_public_client(
             "Notes desktop", ["http://127.0.0.1:5123/callback"], login_info=False, actor="test"
         )
     return create_machine_client("Notes batch", NOTES, ["notes.read"], actor="test").client
@@ -202,6 +203,8 @@ def test_row_4_a_client_the_administrator_made_follows_its_site_resource(
     assert redirect_error(member_client.get(url)) == "access_denied"
     with pytest.raises(RuntimeError):
         generate(app, member, "notes.read", notes)
+    with pytest.raises(RuntimeError):
+        generate(without_a_site(app), member, "notes.read", notes)
 
     OAuthClient.objects.filter(pk=app.pk).update(site_resource=notes)
     app.refresh_from_db()
@@ -244,7 +247,7 @@ def test_row_5_a_sites_client_gets_what_a_self_registered_one_does_not(
 ) -> None:
     if resource != NOTES:
         open_resource(resource, OUR_SITES)
-    issued = unlinked_confidential_client(
+    issued = closed_confidential_client(
         "Notes web", ["https://app.example.com/callback"], actor="test"
     )
     OAuthClient.objects.filter(pk=issued.client.pk).update(site_resource=notes)

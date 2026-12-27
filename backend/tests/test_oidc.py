@@ -21,8 +21,8 @@ from tests.conftest import (
     OWNER_USERNAME,
     FrozenClock,
     authorize_query,
+    closed_confidential_client,
     obtain_authorization_code,
-    unlinked_confidential_client,
     use_https,
 )
 from tests.reference_validator import JwksCache, validate_access_token
@@ -50,7 +50,7 @@ def owner_client(logged_in_client: Client, signing_key: SigningKey) -> Client:
 @pytest.fixture
 def proxy(db: None) -> Proxy:
     """A forward auth proxy (oauth2-proxy) as a confidential client, and its secret."""
-    issued = unlinked_confidential_client("oauth2-proxy", [PROXY_CALLBACK], actor="test")
+    issued = closed_confidential_client("oauth2-proxy", [PROXY_CALLBACK], actor="test")
     return issued.client, issued.secret
 
 

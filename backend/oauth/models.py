@@ -209,9 +209,9 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
     created_at = models.DateTimeField()
     active = models.BooleanField(default=True)
     # 「사이트 리소스」 (#235, spec #233): the resource of the site this client logs people into.
-    # Only for a client the administrator made for people (`services.site_resources`). Without
-    # it such a client takes no member (`services.members.client_accepts_members`). Nullable:
-    # the release before the column inserts clients without it.
+    # Only for a client the administrator made for people (`services.site_resources`); an
+    # active one must have it (the constraint below). Nullable: inactive clients of that kind
+    # may be without it, and machine, DCR and CIMD clients never have one.
     site_resource = models.ForeignKey(
         Resource,
         on_delete=models.PROTECT,
@@ -287,6 +287,13 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
                 condition=Q(site_resource__isnull=True)
                 | Q(registered_via="admin", kind__in=["confidential", "public"]),
                 name="oauth_client_site_resource_admin_only",
+            ),
+            # …and never empty on an active one (#245, spec #233). Inactive clients, machine
+            # clients and self-registered ones (DCR, CIMD) stay without.
+            models.CheckConstraint(
+                condition=Q(site_resource__isnull=False)
+                | ~Q(active=True, registered_via="admin", kind__in=["confidential", "public"]),
+                name="oauth_client_active_admin_has_site",
             ),
         ]
 

@@ -12,9 +12,9 @@ from oauth.models import Consent, SigningKey
 from services import audit
 from tests.conftest import (
     authorize_query,
+    closed_confidential_client,
     make_member,
     take_members,
-    unlinked_confidential_client,
     use_https,
 )
 
@@ -22,7 +22,7 @@ from tests.conftest import (
 @pytest.fixture
 def members_proxy(db: None, signing_key: SigningKey) -> tuple[OAuthClient, str]:
     """A confidential client that allows members (login info scopes are for those only)."""
-    issued = unlinked_confidential_client(
+    issued = closed_confidential_client(
         "Foresight", ["https://news.sandcorp.co.kr/callback"], actor="test"
     )
     return take_members(issued.client), issued.secret

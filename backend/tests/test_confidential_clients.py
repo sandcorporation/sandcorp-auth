@@ -26,8 +26,8 @@ from tests.conftest import (
     FrozenClock,
     a_site_resource,
     authorize_query,
+    closed_confidential_client,
     obtain_authorization_code,
-    unlinked_confidential_client,
     use_https,
 )
 from tests.reference_validator import JwksCache, validate_access_token
@@ -53,14 +53,14 @@ def owner_client(logged_in_client: Client, signing_key: SigningKey) -> Client:
 def portfolio_site_client(db: None) -> ConfidentialClient:
     """The portfolio site's admin login client (trailing slash in its callback), and its
     secret."""
-    issued = unlinked_confidential_client("sandcorp.co.kr 관리", [PORTFOLIO_CALLBACK], actor="test")
+    issued = closed_confidential_client("sandcorp.co.kr 관리", [PORTFOLIO_CALLBACK], actor="test")
     return issued.client, issued.secret
 
 
 @pytest.fixture
 def news_site_client(db: None) -> ConfidentialClient:
     """The news site's admin login client (no trailing slash), and its secret."""
-    issued = unlinked_confidential_client("뉴스 관리", [NEWS_CALLBACK], actor="test")
+    issued = closed_confidential_client("뉴스 관리", [NEWS_CALLBACK], actor="test")
     return issued.client, issued.secret
 
 
@@ -448,10 +448,11 @@ def test_admin_change_form_checks_redirect_uris(
     site, _ = portfolio_site_client
     change = f"{ADMIN_CLIENTS}{site.pk}/change/"
 
+    def form(uris: str) -> dict[str, object]:  # a link is changed, never cleared (#244)
+        return {"name": site.name, "redirect_uris": uris, "site_resource": site.site_resource_id}
+
     def post(uris: str) -> str:
-        return owner_client.post(
-            change, {"name": site.name, "redirect_uris": uris, "active": "on"}
-        ).content.decode()
+        return owner_client.post(change, form(uris) | {"active": "on"}).content.decode()
 
     # Confidential: https only, even for localhost.
     assert "https여야" in post('["http://localhost:8000/cb"]')
@@ -459,9 +460,7 @@ def test_admin_change_form_checks_redirect_uris(
     site.refresh_from_db()
     assert site.redirect_uris == [PORTFOLIO_CALLBACK]
 
-    owner_client.post(
-        change, {"name": site.name, "redirect_uris": '["https://sandcorp.co.kr/new/"]'}
-    )
+    owner_client.post(change, form('["https://sandcorp.co.kr/new/"]'))
     site.refresh_from_db()
     assert site.redirect_uris == ["https://sandcorp.co.kr/new/"]
 
@@ -469,7 +468,7 @@ def test_admin_change_form_checks_redirect_uris(
     site.kind = OAuthClient.Kind.PUBLIC
     site.save()
     assert "리다이렉트 URI" in post('["http://evil.example/cb"]')
-    owner_client.post(change, {"name": site.name, "redirect_uris": '["http://127.0.0.1:9/cb"]'})
+    owner_client.post(change, form('["http://127.0.0.1:9/cb"]'))
     site.refresh_from_db()
     assert site.redirect_uris == ["http://127.0.0.1:9/cb"]
 

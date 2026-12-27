@@ -59,23 +59,40 @@ def code_blocks(path: str) -> list[tuple[str, list[list[str]]]]:
 
 
 URLS: dict[str, str] = {}  # placeholder -> the same made-up URL wherever it stands
+# A placeholder standing for the whole value of one of these is a resource's URL.
+RESOURCE_VALUE = re.compile(r"""(--(?:site-resource|resource|url)(?:=|\s+)["']?)(<[^<>]*>)""")
 
 
 def argv(command: str) -> list[str]:
-    def fill(placeholder: re.Match[str]) -> str:
-        if placeholder[0].endswith("리소스 URL>"):
-            return URLS.setdefault(placeholder[0], f"https://site{len(URLS)}.example.com")
-        return "x"
+    def url_for(found: re.Match[str]) -> str:
+        return found[1] + URLS.setdefault(found[2], f"https://site{len(URLS)}.example.com")
 
-    return shlex.split(re.sub(r"<[^<>]*>", fill, command), comments=True)
+    filled = RESOURCE_VALUE.sub(url_for, command)
+    return shlex.split(re.sub(r"<[^<>]*>", "x", filled), comments=True)
+
+
+def creating_blocks(path: str) -> list[tuple[str, list[list[str]]]]:
+    return [
+        (heading, commands)
+        for heading, commands in code_blocks(path)
+        if any(command[1].startswith("create-") for command in commands if command[0] == "clients")
+    ]
 
 
 CREATING = [
     pytest.param(commands, id=f"{path}{heading}")
     for path in DOCS
-    for heading, commands in code_blocks(path)
-    if any(command[1].startswith("create-") for command in commands if command[0] == "clients")
+    for heading, commands in creating_blocks(path)
 ]
+ADDING_A_SITE = [
+    commands
+    for heading, commands in creating_blocks("docs/operations.md")
+    if heading.startswith(NEW_SITE)
+    and ["resources", "member-access"] in [command[:2] for command in commands]
+]
+INLINE_EXAMPLES = re.findall(
+    r"예: `manage (clients create-public [^`]+)`", (ROOT / "docs/operations.md").read_text()
+)
 
 
 def run(commands: list[list[str]]) -> None:
@@ -83,10 +100,10 @@ def run(commands: list[list[str]]) -> None:
         call_command(*command, stdout=io.StringIO())
 
 
-def test_the_docs_have_the_examples() -> None:
-    """Not vacuous: the first deploy, forward auth, the local run, adding a site, and the
-    token validation document."""
-    assert len(CREATING) == 5
+@pytest.mark.parametrize("path", DOCS)
+def test_the_docs_have_the_examples(path: str) -> None:
+    """Not vacuous."""
+    assert creating_blocks(path)
 
 
 @pytest.mark.parametrize("commands", CREATING)
@@ -97,28 +114,28 @@ def test_a_code_block_that_creates_clients_runs(commands: list[list[str]]) -> No
     assert all(app.site_resource is not None for app in made)
 
 
-def test_the_inline_example_of_a_public_client_runs() -> None:
-    text = (ROOT / "docs/operations.md").read_text()
-    [example] = re.findall(r"예: `manage (clients create-public [^`]+)`", text)
+def test_the_operations_doc_has_the_inline_example_and_the_order_for_adding_a_site() -> None:
+    assert INLINE_EXAMPLES
+    assert ADDING_A_SITE
+
+
+@pytest.mark.parametrize("example", INLINE_EXAMPLES)
+def test_the_inline_example_of_a_public_client_runs(example: str) -> None:
     command = argv(example)
-    url = next(part for part in command if part.startswith("https://site"))
+    url = next(part for part in command if "https://site" in part)
     Resource.objects.create(name="Site", url=url.removeprefix("--site-resource="))
     run([command])
     assert OAuthClient.objects.get().site_resource is not None
 
 
-def test_the_order_for_adding_a_site_opens_it_to_members() -> None:
-    [commands] = [
-        commands
-        for heading, commands in code_blocks("docs/operations.md")
-        if heading.startswith(NEW_SITE)
-    ]
-    assert [command[:2] for command in commands] == [
-        ["resources", "create"],
-        ["clients", "create-confidential"],
-        ["resources", "member-access"],
-    ]
+@pytest.mark.parametrize("commands", ADDING_A_SITE)
+def test_the_order_for_adding_a_site_opens_it_to_members(commands: list[list[str]]) -> None:
+    """The resource first, then the client with its link, then the opening."""
+    first, *between, last = [" ".join(command[:2]) for command in commands]
+    assert (first, last) == ("resources create", "resources member-access")
+    assert any(step.startswith("clients create-") for step in between)
     run(commands)
-    app = OAuthClient.objects.select_related("site_resource").get()
     internal = Resource.objects.get(url=USERINFO_RESOURCE)
-    assert client_accepts_members(app, ["openid"], internal)
+    apps = OAuthClient.objects.select_related("site_resource")
+    assert apps
+    assert all(client_accepts_members(app, ["openid"], internal) for app in apps)
