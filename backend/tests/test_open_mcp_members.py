@@ -30,9 +30,11 @@ from tests.conftest import (
     refresh,
     use_https,
 )
+from tests.fake_authenticator import FakeAuthenticator
 from tests.test_members import redirect_error
 from tests.test_oidc import unverified
 from tests.test_owner_social import OWNER_KAKAO_ID, link_owner_kakao
+from tests.test_passkeys import owner_passkey, sign_in  # noqa: F401  (owner_passkey: fixture)
 from tests.test_social_login import kakao_login, kakao_user, session_user
 
 pytestmark = pytest.mark.django_db
@@ -286,8 +288,8 @@ def test_row_7_owner_password_session_is_as_before(
 
 
 def assert_step_up(client: Client, url: str) -> None:
-    """The social session owner at `url`: one hop to /login, which stays (no social button to
-    come round again), and no code either way."""
+    """A weak owner session (social, or passkey with the switch off) at `url`: one hop to
+    /login, which stays (no social button to come round again), and no code either way."""
     use_https(client)
     step_up = client.get(url)
     assert step_up.status_code == 302
@@ -339,6 +341,29 @@ def test_row_7_owner_taking_the_social_button_is_sent_to_step_up_not_round(
     back = kakao_login(logged_in_client, fake_providers, url, kakao_user(OWNER_KAKAO_ID))
     assert back["Location"] == url and session_user(logged_in_client) == owner
     assert_step_up(logged_in_client, url)
+
+
+@pytest.mark.parametrize("switch_on", [True, False])
+def test_row_7_owner_passkey_session_is_as_before(
+    client: Client,
+    notes: Resource,
+    dcr_client: OAuthClient,
+    owner_passkey: object,  # noqa: F811
+    fake_authenticator: FakeAuthenticator,
+    switch_on: bool,
+) -> None:
+    OAuthClient.objects.filter(pk=dcr_client.pk).update(passkey_step_up=switch_on)
+    use_https(client)
+    assert sign_in(client, fake_authenticator).status_code == 200
+
+    if not switch_on:  # weak for this app: the opened scopes do not widen the owner
+        assert_step_up(client, authorize_url(dcr_client))
+        return
+    code, verifier = obtain_authorization_code(
+        client, dcr_client, resource=NOTES, scope="notes.read"
+    )
+    claims = unverified(exchange_code(client, dcr_client, code, verifier).json()["access_token"])
+    assert claims["amr"] == ["pop"] and "acct" not in claims
 
 
 # --- row 8: the scope closes ---------------------------------------------------------------------
