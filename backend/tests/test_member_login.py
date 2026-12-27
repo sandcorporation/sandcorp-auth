@@ -2,9 +2,7 @@
 「일반 사용자 허용」 and the client's site resource (#236, spec #233).
 
 `row_<n>` in a test name is the row of the spec's rule table. Each row is looked at through
-`/authorize`, the code exchange, the refresh and the token generator. The old mark
-(`allows_members`) is off wherever a request is accepted and on wherever it is refused, so
-every test also says that no login reads it.
+`/authorize`, the code exchange, the refresh and the token generator.
 """
 
 from dataclasses import dataclass, replace
@@ -18,11 +16,9 @@ from adapters.clock import get_clock
 from oauth.models import AuthorizationCode, Consent, Resource, Scope, SigningKey
 from oauth.models import Client as OAuthClient
 from oauth.tokens import SandcorpTokenGenerator
-from services.confidential_clients import create_confidential_client
 from services.machine_clients import create_machine_client
 from services.members import set_resource_member_access
 from services.oidc import USERINFO_RESOURCE
-from services.public_clients import create_public_client
 from services.site_resources import set_site_resource
 from tests.conftest import (
     PKCE_VERIFIER,
@@ -31,6 +27,8 @@ from tests.conftest import (
     ensure_terms_documents,
     exchange_code,
     refresh,
+    unlinked_confidential_client,
+    unlinked_public_client,
     use_https,
 )
 from tests.test_members import redirect_error
@@ -139,22 +137,22 @@ class App:
 
 def make_app(request: pytest.FixtureRequest, kind: str, name: str = "Shop") -> App:
     if kind == "confidential":
-        issued = create_confidential_client(name, [CALLBACK], actor="test")
+        issued = unlinked_confidential_client(name, [CALLBACK], actor="test")
         return App(issued.client, issued.secret)
     if kind == "public":
-        return App(create_public_client(name, [LOOPBACK], login_info=True, actor="test"))
+        return App(unlinked_public_client(name, [LOOPBACK], login_info=True, actor="test"))
     return App(request.getfixturevalue(f"{kind}_client"))
 
 
-def arrange(app: App, state: State, *, mark: bool) -> None:
-    """Put `state` in place, with the old mark set to `mark`."""
+def arrange(app: App, state: State) -> None:
+    """Put `state` in place."""
     shop = Resource.objects.get(url=SHOP)
     if state.site is not None:
         Resource.objects.filter(pk=shop.pk).update(member_access=state.site)
     Resource.objects.filter(url=NOTES).update(member_access=state.notes)
     Scope.objects.filter(resource__url=NOTES, name="read").update(members_allowed=state.opened)
     OAuthClient.objects.filter(pk=app.row.pk).update(
-        site_resource=None if state.site is None else shop, allows_members=mark
+        site_resource=None if state.site is None else shop
     )
 
 
@@ -220,11 +218,11 @@ def generate(
 
 
 @pytest.mark.parametrize("case", CASES, ids=str)
-def test_a_member_is_accepted_without_the_old_mark(
+def test_a_member_is_accepted(
     member_client: Client, member: User, request: pytest.FixtureRequest, case: Case
 ) -> None:
     app = make_app(request, case.kind)
-    arrange(app, case.open, mark=False)
+    arrange(app, case.open)
     url = request_url(app, case.asks, case.scope)
 
     tokens = exchange(member_client, app, code_for(member_client, url))
@@ -242,7 +240,7 @@ def test_a_member_is_refused_at_authorize_and_by_the_generator(
     member_client: Client, member: User, request: pytest.FixtureRequest, case: Case
 ) -> None:
     app = make_app(request, case.kind)
-    arrange(app, case.shut, mark=True)
+    arrange(app, case.shut)
     use_https(member_client)
     url = request_url(app, case.asks, case.scope)
 
@@ -258,23 +256,23 @@ def test_a_change_after_the_connection_ends_it_at_the_exchange_and_the_refresh(
     member_client: Client, request: pytest.FixtureRequest, case: Case
 ) -> None:
     app = make_app(request, case.kind)
-    arrange(app, case.open, mark=False)
+    arrange(app, case.open)
     url = request_url(app, case.asks, case.scope)
     tokens = exchange(member_client, app, code_for(member_client, url))
     code = code_for(member_client, url)
 
-    arrange(app, case.shut, mark=True)
+    arrange(app, case.shut)
 
     assert_invalid_grant_at_exchange(member_client, app, code)
     assert_invalid_grant_at_refresh(member_client, app, tokens["refresh_token"])
 
 
 @pytest.mark.parametrize("kind", ["dcr", "cimd"])
-def test_row_4_a_scope_that_is_not_opened_is_refused_whatever_the_mark(
+def test_row_4_a_scope_that_is_not_opened_is_refused(
     member_client: Client, member: User, request: pytest.FixtureRequest, kind: str
 ) -> None:
     app = make_app(request, kind)
-    arrange(app, State(UNLINKED, ALL_APPS), mark=True)
+    arrange(app, State(UNLINKED, ALL_APPS))
     use_https(member_client)
     for scope in ("login", "read admin"):
         url = request_url(app, NOTES, scope)
@@ -287,7 +285,6 @@ def test_row_5_a_machine_client_gets_nothing_for_a_member(
     Resource.objects.update(member_access=ALL_APPS)
     issued = create_machine_client("Batch", NOTES, ["read"], actor="test")
     app = App(issued.client, issued.secret)
-    OAuthClient.objects.filter(pk=app.row.pk).update(allows_members=True)
     use_https(member_client)
     query = {"response_type": "code", "client_id": app.row.client_id, "resource": NOTES}
     refused = member_client.get("/authorize?" + urlencode(query | {"scope": "read"}))
@@ -312,7 +309,7 @@ def test_row_6_the_owner_with_password_and_totp_is_as_before(
     logged_in_client: Client, owner: User, request: pytest.FixtureRequest, kind: str
 ) -> None:
     app = make_app(request, kind)
-    arrange(app, State(UNLINKED, CLOSED), mark=False)
+    arrange(app, State(UNLINKED, CLOSED))
     url = request_url(app, NOTES, "admin")
 
     tokens = exchange(logged_in_client, app, code_for(logged_in_client, url))
@@ -344,7 +341,7 @@ def test_row_7_a_weak_owner_session_is_accepted_where_a_member_is(
     weak_client: Client, owner: User, request: pytest.FixtureRequest, case: Case
 ) -> None:
     app = make_app(request, case.kind)
-    arrange(app, case.open, mark=False)
+    arrange(app, case.open)
     url = request_url(app, case.asks, case.scope)
 
     tokens = exchange(weak_client, app, code_for(weak_client, url))
@@ -362,7 +359,7 @@ def test_row_7_a_weak_owner_session_steps_up_where_a_member_is_refused(
     weak_client: Client, owner: User, request: pytest.FixtureRequest, case: Case
 ) -> None:
     app = make_app(request, case.kind)
-    arrange(app, case.shut, mark=True)
+    arrange(app, case.shut)
     url = request_url(app, case.asks, case.scope)
 
     assert_steps_up(weak_client, url)
@@ -376,12 +373,12 @@ def test_row_7_a_change_ends_the_weak_owner_connection_at_the_exchange_and_the_r
     weak_client: Client, request: pytest.FixtureRequest, case: Case
 ) -> None:
     app = make_app(request, case.kind)
-    arrange(app, case.open, mark=False)
+    arrange(app, case.open)
     url = request_url(app, case.asks, case.scope)
     tokens = exchange(weak_client, app, code_for(weak_client, url))
     code = code_for(weak_client, url)
 
-    arrange(app, case.shut, mark=True)
+    arrange(app, case.shut)
 
     assert_invalid_grant_at_exchange(weak_client, app, code)
     assert_invalid_grant_at_refresh(weak_client, app, tokens["refresh_token"])
@@ -392,7 +389,7 @@ def test_row_7_a_scope_no_member_may_hold_steps_up(
     weak_client: Client, owner: User, request: pytest.FixtureRequest, kind: str
 ) -> None:
     app = make_app(request, kind)
-    arrange(app, State(ALL_APPS, ALL_APPS), mark=True)
+    arrange(app, State(ALL_APPS, ALL_APPS))
     assert_steps_up(weak_client, request_url(app, NOTES, "admin"))
     with pytest.raises(RuntimeError):
         generate(app.fresh(), owner, "admin", resource_of(NOTES), via_social=True)
@@ -403,7 +400,7 @@ def test_row_8_a_weak_owner_session_always_steps_up_for_a_self_registered_client
     weak_client: Client, owner: User, request: pytest.FixtureRequest, kind: str
 ) -> None:
     app = make_app(request, kind)
-    arrange(app, State(UNLINKED, ALL_APPS), mark=True)
+    arrange(app, State(UNLINKED, ALL_APPS))
     assert_steps_up(weak_client, request_url(app, NOTES, "read"))
     assert not AuthorizationCode.objects.exists()
     with pytest.raises(RuntimeError):
@@ -416,7 +413,7 @@ def test_row_8_a_weak_owner_code_or_refresh_token_of_a_self_registered_client_is
     """One issued before this rule: made with an administrator's client, which then counts as
     self-registered."""
     app = make_app(request, "confidential")
-    arrange(app, State(ALL_APPS, ALL_APPS), mark=True)
+    arrange(app, State(ALL_APPS, ALL_APPS))
     url = request_url(app, NOTES, "read")
     tokens = exchange(weak_client, app, code_for(weak_client, url))
     code = code_for(weak_client, url)
@@ -435,7 +432,7 @@ def test_of_two_sites_sharing_the_internal_resource_only_the_one_that_takes_memb
 ) -> None:
     shop = make_app(request, "confidential", "Shop")
     back_office = make_app(request, "confidential", "Back office")
-    arrange(shop, State(), mark=False)
+    arrange(shop, State())
     use_https(member_client)
 
     assert member_client.get(request_url(shop, None, "openid")).status_code == 200
@@ -475,11 +472,11 @@ def test_no_resource_and_the_internal_one_end_alike(
     use_https(member_client)
     outcomes = []
     for asks in (None, USERINFO_RESOURCE):
-        arrange(app, State(), mark=False)
+        arrange(app, State())
         url = request_url(app, asks, "openid")
         code = code_for(member_client, url)
         tokens = exchange(member_client, app, code_for(member_client, url))
-        arrange(app, state, mark=True)
+        arrange(app, state)
         first = member_client.get(url)
         exchanged = exchange_code(member_client, app.row, code, PKCE_VERIFIER, **secret_of(app))
         refreshed = refresh(member_client, app.row, tokens["refresh_token"], **secret_of(app))
@@ -500,7 +497,7 @@ def test_a_new_person_from_a_site_signs_up_agrees_consents_and_gets_tokens(
     """Not signed in: the social button, the new account, the terms, the consent screen."""
     ensure_terms_documents()
     app = make_app(request, "confidential")
-    arrange(app, State(), mark=False)
+    arrange(app, State())
     use_https(client)
     url = request_url(app, None, "openid profile email")
 
@@ -539,7 +536,7 @@ def test_the_owner_from_a_social_login_steps_up_without_going_round(
     state: State,
 ) -> None:
     app = make_app(request, kind)
-    arrange(app, state, mark=True)
+    arrange(app, state)
     link_owner_kakao(owner)
     logged_in_client.post("/logout")
     use_https(logged_in_client)
@@ -574,9 +571,9 @@ def test_the_login_screen_offers_social_login_where_authorize_accepts(
 ) -> None:
     app = make_app(request, case.kind)
     url = request_url(app, case.asks, case.scope)
-    arrange(app, case.open, mark=False)
+    arrange(app, case.open)
     assert_social(client, url, offered=True)
-    arrange(app, case.shut, mark=True)
+    arrange(app, case.shut)
     assert_social(client, url, offered=False)
 
 
@@ -584,7 +581,7 @@ def test_the_login_screen_ignores_the_scopes_of_an_administrators_client(
     client: Client, request: pytest.FixtureRequest
 ) -> None:
     app = make_app(request, "confidential")
-    arrange(app, State(), mark=False)
+    arrange(app, State())
     assert_social(client, request_url(app, NOTES, "admin"), offered=True)
     assert_social(client, request_url(app, None, "openid admin"), offered=True)
 
@@ -593,5 +590,5 @@ def test_the_login_screen_reads_a_request_without_resource_and_openid_as_unknown
     client: Client, request: pytest.FixtureRequest
 ) -> None:
     app = make_app(request, "confidential")
-    arrange(app, State(), mark=True)
+    arrange(app, State())
     assert_social(client, request_url(app, None, "login"), offered=False)

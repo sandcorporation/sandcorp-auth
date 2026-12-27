@@ -19,7 +19,6 @@ from sandcorp_kit.core.models import Outbox
 from adapters.http import FetchError
 from adapters.webhook_http import WebhookRefused
 from oauth.models import Client, WebhookDelivery
-from services.confidential_clients import create_confidential_client
 from services.webhook_outbox import AuthWebhookHandler, rollback_export
 from services.webhooks import (
     EVENT_HEADER,
@@ -32,7 +31,7 @@ from services.webhooks import (
     sign,
     webhook_secret,
 )
-from tests.conftest import FakeHttp, FakeWebhooks, FrozenClock
+from tests.conftest import FakeHttp, FakeWebhooks, FrozenClock, unlinked_confidential_client
 
 pytestmark = pytest.mark.django_db
 
@@ -41,7 +40,7 @@ HOOK = "https://hook.example/auth/webhook"
 
 
 def client_with_webhook(name: str, url: str) -> str:
-    client = create_confidential_client(name, ["https://site.example/cb"], actor="test").client
+    client = unlinked_confidential_client(name, ["https://site.example/cb"], actor="test").client
     set_webhook(client, url=url, rotate_secret=False, actor="test")
     return client.client_id
 
@@ -71,7 +70,7 @@ def test_check_urls_flags_private_and_non_443(fake_http: FakeHttp) -> None:
     Client.objects.filter(client_id=port).update(webhook_url="https://ok.example:8443/hook")
     nodns = client_with_webhook("nodns", "https://nodns.example/hook")
     literal = client_with_webhook("literal", "https://10.1.2.3/hook")
-    create_confidential_client("no webhook", ["https://site.example/cb"], actor="test")
+    unlinked_confidential_client("no webhook", ["https://site.example/cb"], actor="test")
 
     verdicts, failed = run_check()
 
@@ -99,7 +98,7 @@ def test_check_urls_passes_when_every_url_is_public_443(fake_http: FakeHttp) -> 
 
 
 def test_check_urls_with_no_webhooks_prints_nothing(fake_http: FakeHttp) -> None:
-    create_confidential_client("none", ["https://site.example/cb"], actor="test")
+    unlinked_confidential_client("none", ["https://site.example/cb"], actor="test")
 
     assert run_check() == ({}, False)
 
@@ -108,7 +107,7 @@ def test_check_urls_with_no_webhooks_prints_nothing(fake_http: FakeHttp) -> None
 
 
 def hooked(name: str = "site", url: str = HOOK) -> tuple[Client, str]:
-    client = create_confidential_client(name, ["https://site.example/cb"], actor="test").client
+    client = unlinked_confidential_client(name, ["https://site.example/cb"], actor="test").client
     secret = set_webhook(client, url=url, rotate_secret=False, actor="test")
     assert secret is not None
     client.refresh_from_db()
@@ -132,7 +131,7 @@ def run() -> worker.Tally:
 def test_enqueue_writes_outbox_row_with_event_id_key() -> None:
     client, secret = hooked()
     other, _ = hooked("other", "https://other.example/hook")
-    bare = create_confidential_client("bare", ["https://site.example/cb"], actor="t").client
+    bare = unlinked_confidential_client("bare", ["https://site.example/cb"], actor="t").client
 
     assert enqueue_user_deleted("m_01", at(), [client, other, bare]) == 2
 
@@ -294,7 +293,7 @@ def test_gate_refuses_a_private_address_for_real(
 
 
 def test_non_443_port_refused_at_set_webhook_and_at_send() -> None:
-    client = create_confidential_client("p", ["https://site.example/cb"], actor="t").client
+    client = unlinked_confidential_client("p", ["https://site.example/cb"], actor="t").client
 
     with pytest.raises(InvalidWebhookUrl):
         set_webhook(client, url="https://hook.example:8443/h", rotate_secret=False, actor="t")

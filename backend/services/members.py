@@ -12,7 +12,6 @@ A client gets a code or a token for a member only where `client_accepts_members`
 for (`Resource.member_access`).
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -228,29 +227,6 @@ def client_accepts_members(client: Client, scopes: list[str], resource: Resource
     return resource.url == USERINFO_RESOURCE or resource.member_access in _OPEN_TO_OUR_SITES
 
 
-def client_accepts_members_by_mark(client: Client, scopes: list[str], resource: Resource) -> bool:
-    """Not a login's decision: what logins decided before #236, by the client's
-    `allows_members` mark. Only `manage.py compare_member_rules` calls it, to show what a
-    change of settings or a return to the previous release would do."""
-    return client.allows_members or self_registered_accepts(client, scopes, resource)
-
-
-type MemberDecision = Callable[[Client, list[str], Resource], bool]
-
-
-def check_member_request(
-    client: Client, scopes: list[str], resource: Resource, accepts: MemberDecision
-) -> None:
-    """What a member may get from `client` whoever they are: `accepts` takes the request, and
-    every scope is a member scope for `resource` (`member_scopes`). Raises MemberClientRefused /
-    MemberScopeRefused, in that order."""
-    if not accepts(client, scopes, resource):
-        raise MemberClientRefused(client.client_id)
-    refused = sorted(set(scopes) - member_scopes(resource))
-    if refused:
-        raise MemberScopeRefused(refused)
-
-
 def check_member_grant(user: User, client: Client, scopes: list[str], resource: Resource) -> None:
     """For a member: the client must accept members for this request
     (`client_accepts_members`), every scope must be a member scope for `resource`
@@ -262,35 +238,13 @@ def check_member_grant(user: User, client: Client, scopes: list[str], resource: 
         raise MemberInactive(user.get_username())
     if not is_member(user):
         return
-    check_member_request(client, scopes, resource, client_accepts_members)
+    if not client_accepts_members(client, scopes, resource):
+        raise MemberClientRefused(client.client_id)
+    refused = sorted(set(scopes) - member_scopes(resource))
+    if refused:
+        raise MemberScopeRefused(refused)
     if needs_terms(user):
         raise MemberTermsPending(user.username)
-
-
-# Said wherever the old mark is set or shown.
-ALLOWS_MEMBERS_NOTICE: Final = (
-    "「일반 사용자 허용」(allows_members)은 로그인에 효과가 없습니다. 일반 사용자를 받으려면 "
-    "`clients site-resource`로 사이트 리소스에 잇고, `resources member-access`로 리소스의 "
-    "「일반 사용자 허용」을 정하세요."
-)
-
-
-def set_allows_members(client: Client, allowed: bool, *, actor: str, ip: str = "") -> None:
-    """Turn the client's old "allows members" mark on or off, with an audit record. No login
-    reads it (#236); the previous release does."""
-    Client.objects.filter(pk=client.pk).update(allows_members=allowed)
-    client.allows_members = allowed
-    record_members_changed(client, actor=actor, ip=ip)
-
-
-def record_members_changed(client: Client, *, actor: str, ip: str = "") -> None:
-    audit.record(
-        audit.CLIENT_MEMBERS_CHANGED,
-        actor=actor,
-        client_id=client.client_id,
-        ip=ip,
-        detail={"client_id": client.client_id, "allows_members": client.allows_members},
-    )
 
 
 class ScopeNeverForMembers(Exception):

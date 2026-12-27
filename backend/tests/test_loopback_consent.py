@@ -10,8 +10,6 @@ from django.test import Client
 
 from oauth.models import AuthorizationCode, Consent, SigningKey
 from oauth.models import Client as OAuthClient
-from services.confidential_clients import create_confidential_client
-from services.public_clients import create_public_client
 from tests.conftest import (
     CIMD_URL,
     PKCE_VERIFIER,
@@ -25,6 +23,8 @@ from tests.conftest import (
     open_to_self_registered,
     refresh,
     register,
+    unlinked_confidential_client,
+    unlinked_public_client,
     use_https,
 )
 
@@ -205,7 +205,7 @@ def test_without_redirect_uri_the_registered_web_address_decides(
 def test_confidential_client_on_a_loopback_address_gets_a_code_at_once(
     logged_in_client: Client,
 ) -> None:
-    issued = create_confidential_client("site", ["https://localhost:8443/callback"], actor="test")
+    issued = unlinked_confidential_client("site", ["https://localhost:8443/callback"], actor="test")
     consent_to(logged_in_client, issued.client)
 
     assert_code_at_once(logged_in_client, authorize(logged_in_client, issued.client))
@@ -214,7 +214,7 @@ def test_confidential_client_on_a_loopback_address_gets_a_code_at_once(
 def test_admin_public_client_on_a_loopback_address_gets_a_code_at_once(
     logged_in_client: Client,
 ) -> None:
-    app = create_public_client("tool", [LOOPBACK], login_info=False, actor="test")
+    app = unlinked_public_client("tool", [LOOPBACK], login_info=False, actor="test")
     consent_to(logged_in_client, app)
 
     assert_code_at_once(logged_in_client, authorize(logged_in_client, app))

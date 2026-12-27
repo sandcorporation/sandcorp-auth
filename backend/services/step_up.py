@@ -125,9 +125,3 @@ def member_level(client: Client, scopes: list[str], resource: Resource) -> bool:
         and client_accepts_members(client, scopes, resource)
         and set(scopes) <= member_scopes(resource)
     )
-
-
-def member_level_by_mark(client: Client, scopes: list[str], resource: Resource) -> bool:
-    """Not a login's decision: what logins decided before #236, by the client's
-    `allows_members` mark. Only `manage.py compare_member_rules` calls it."""
-    return client.allows_members and set(scopes) <= member_scopes(resource)

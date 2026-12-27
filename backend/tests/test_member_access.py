@@ -21,10 +21,8 @@ from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import Resource, Scope, SigningKey
 from oauth.tokens import SandcorpTokenGenerator
-from services.confidential_clients import create_confidential_client
 from services.machine_clients import create_machine_client
 from services.oidc import USERINFO_RESOURCE
-from services.public_clients import create_public_client
 from tests.conftest import (
     PKCE_VERIFIER,
     FakeProviders,
@@ -34,6 +32,8 @@ from tests.conftest import (
     make_member,
     obtain_authorization_code,
     refresh,
+    unlinked_confidential_client,
+    unlinked_public_client,
     use_https,
 )
 from tests.fake_authenticator import FakeAuthenticator
@@ -97,11 +97,11 @@ def generate(
 def admin_client(kind: str) -> OAuthClient:
     """A client the administrator made: confidential, public (loopback) or machine."""
     if kind == "confidential":
-        return create_confidential_client(
+        return unlinked_confidential_client(
             "Notes web", ["https://app.example.com/callback"], actor="test"
         ).client
     if kind == "public":
-        return create_public_client(
+        return unlinked_public_client(
             "Notes desktop", ["http://127.0.0.1:5123/callback"], login_info=False, actor="test"
         )
     return create_machine_client("Notes batch", NOTES, ["notes.read"], actor="test").client
@@ -119,7 +119,6 @@ def test_row_1_member_connects_from_consent_to_refresh(
     app_fixture: str,
 ) -> None:
     app: OAuthClient = request.getfixturevalue(app_fixture)
-    assert not app.allows_members
     use_https(member_client)
     url = authorize_url(app, scope="notes.read notes.write")
 
@@ -198,14 +197,13 @@ def test_row_4_a_client_the_administrator_made_follows_its_site_resource(
     member_client: Client, member: User, notes: Resource, kind: str
 ) -> None:
     app = admin_client(kind)
-    OAuthClient.objects.filter(pk=app.pk).update(allows_members=True)  # says nothing
     use_https(member_client)
     url = authorize_url(app)
     assert redirect_error(member_client.get(url)) == "access_denied"
     with pytest.raises(RuntimeError):
         generate(app, member, "notes.read", notes)
 
-    OAuthClient.objects.filter(pk=app.pk).update(site_resource=notes, allows_members=False)
+    OAuthClient.objects.filter(pk=app.pk).update(site_resource=notes)
     app.refresh_from_db()
     assert member_client.get(url).status_code == 200  # the consent screen
     assert generate(app, member, "notes.read", notes)
@@ -224,18 +222,17 @@ def test_row_4_a_machine_client_gets_nothing_for_a_member(
         generate(app, member, "notes.read", notes)
 
 
-# --- row 5: the old mark, and a site's client ----------------------------------------------------
+# --- row 5: beyond 「모든 AI 앱까지」, only a site's client -----------------------------------
 
 BEYOND_ALL_APPS = [(NOTES, "login"), (MCP_PATH, "notes.read")]
 
 
 @pytest.mark.parametrize(("resource", "scope"), BEYOND_ALL_APPS)
-def test_row_5_the_old_mark_no_longer_adds_to_a_self_registered_client(
+def test_row_5_a_self_registered_client_gets_nothing_beyond_all_apps(
     member_client: Client, notes: Resource, dcr_client: OAuthClient, resource: str, scope: str
 ) -> None:
     if resource != NOTES:
         open_resource(resource, CLOSED)
-    OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
     use_https(member_client)
     url = authorize_url(dcr_client, scope=scope, resource=resource)
     assert redirect_error(member_client.get(url)) == "access_denied"
@@ -247,7 +244,7 @@ def test_row_5_a_sites_client_gets_what_a_self_registered_one_does_not(
 ) -> None:
     if resource != NOTES:
         open_resource(resource, OUR_SITES)
-    issued = create_confidential_client(
+    issued = unlinked_confidential_client(
         "Notes web", ["https://app.example.com/callback"], actor="test"
     )
     OAuthClient.objects.filter(pk=issued.client.pk).update(site_resource=notes)

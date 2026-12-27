@@ -208,17 +208,6 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
     registered_via = models.CharField(max_length=8, choices=Via.choices)
     created_at = models.DateTimeField()
     active = models.BooleanField(default=True)
-    # The old "allows members" mark (ADR 0003). No login reads it since #236 (spec #233): only
-    # `manage.py compare_member_rules` does, and the previous release, which is why the value and
-    # the ways to set it stay until deploy C.
-    allows_members = models.BooleanField(
-        "옛 일반 사용자 허용(효과 없음)",
-        default=False,
-        # db_default: the release that drops the field from the model inserts without it (#233).
-        db_default=False,
-        help_text="로그인에 효과가 없습니다. 일반 사용자를 받으려면 「사이트 리소스」에 잇고 "
-        "그 리소스의 「일반 사용자 허용」을 정하세요.",
-    )
     # 「사이트 리소스」 (#235, spec #233): the resource of the site this client logs people into.
     # Only for a client the administrator made for people (`services.site_resources`). Without
     # it such a client takes no member (`services.members.client_accepts_members`). Nullable:
@@ -236,7 +225,7 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
             "사이트용 리소스를 따로 만들어 닫힘으로 두고 거기에 잇는다"
             "(함께 쓰는 리소스에 이으면 그 리소스를 일반 사용자에게 열 때 "
             "이 사이트의 로그인도 함께 열린다). "
-            "비워 두면 일반 사용자를 받지 않는다."
+            "관리자가 등록한 활성 기밀·공개 클라이언트는 비울 수 없다."
         ),
     )
     # "패스키로 step-up 대신" (#212, spec #210): the owner's passkey session stands in for

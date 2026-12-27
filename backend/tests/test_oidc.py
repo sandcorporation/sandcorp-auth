@@ -15,7 +15,6 @@ from django.test import Client
 
 from oauth.models import Client as OAuthClient
 from oauth.models import SigningKey
-from services.confidential_clients import create_confidential_client
 from services.oidc import USERINFO_RESOURCE
 from tests.conftest import (
     NEWS,
@@ -23,6 +22,7 @@ from tests.conftest import (
     FrozenClock,
     authorize_query,
     obtain_authorization_code,
+    unlinked_confidential_client,
     use_https,
 )
 from tests.reference_validator import JwksCache, validate_access_token
@@ -50,7 +50,7 @@ def owner_client(logged_in_client: Client, signing_key: SigningKey) -> Client:
 @pytest.fixture
 def proxy(db: None) -> Proxy:
     """A forward auth proxy (oauth2-proxy) as a confidential client, and its secret."""
-    issued = create_confidential_client("oauth2-proxy", [PROXY_CALLBACK], actor="test")
+    issued = unlinked_confidential_client("oauth2-proxy", [PROXY_CALLBACK], actor="test")
     return issued.client, issued.secret
 
 

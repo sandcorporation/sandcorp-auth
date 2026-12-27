@@ -16,7 +16,7 @@ from django.utils import timezone
 from adapters.randomness import set_randomness
 from oauth.models import Client as OAuthClient
 from services.signing import b64url, new_client_id
-from tests.conftest import RecordingRandomness
+from tests.conftest import RecordingRandomness, a_site_resource
 
 DASH_BYTES = b"\xf8" * 16  # b64url starts with "-"
 
@@ -66,6 +66,8 @@ def test_created_client_takes_the_spaced_option(dash_first: DashFirst) -> None:
         "사이트",
         "--redirect-uri",
         "https://site.example/cb",
+        "--site-resource",
+        a_site_resource().url,
         stdout=out,
     )
     found = re.search(r"client_id: (\S+)", out.getvalue())
@@ -93,15 +95,15 @@ def dash_client(db: None) -> OAuthClient:
 def test_existing_dash_id_works_with_equals_form(dash_client: OAuthClient) -> None:
     call_command(
         "clients",
-        "members",
+        "logout-uris",
         f"--client-id={dash_client.client_id}",
-        "--allow",
+        "--uri=https://old.example/bye",
         stdout=io.StringIO(),
     )
     dash_client.refresh_from_db()
-    assert dash_client.allows_members
+    assert dash_client.post_logout_redirect_uris == ["https://old.example/bye"]
 
 
 def test_spaced_dash_id_error_points_to_equals_form(dash_client: OAuthClient) -> None:
     with pytest.raises(CommandError, match=r"--client-id=<id>"):
-        call_command("clients", "members", "--client-id", dash_client.client_id, "--allow")
+        call_command("clients", "logout-uris", "--client-id", dash_client.client_id, "--clear")

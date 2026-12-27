@@ -9,6 +9,7 @@ from services.members import (
     UnknownMemberAccess,
     set_resource_member_access,
 )
+from services.resources import ResourceRefused, create_resource
 from services.signing import ALGORITHMS
 
 ACTOR = "manage.py resources"
@@ -16,12 +17,18 @@ ACTOR = "manage.py resources"
 
 class Command(BaseCommand):
     help = (
-        "리소스 관리: machine-token-alg(기계 토큰 서명 알고리즘, #223), "
+        "리소스 관리: create(닫힌 리소스 더하기), "
+        "machine-token-alg(기계 토큰 서명 알고리즘, #223), "
         "member-access(일반 사용자 허용, #231), list."
     )
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         actions = parser.add_subparsers(dest="action", required=True)
+        create = actions.add_parser(
+            "create", help="리소스를 더한다. 일반 사용자 허용은 닫힘으로 시작한다"
+        )
+        create.add_argument("--name", required=True)
+        create.add_argument("--url", required=True, help="리소스 URL(토큰 aud)")
         alg = actions.add_parser(
             "machine-token-alg",
             help="이 리소스에 묶인 기계 클라이언트의 액세스 토큰을 어느 알고리즘으로 서명할지",
@@ -50,6 +57,13 @@ class Command(BaseCommand):
                 self.stdout.write(
                     f"{resource.url}\t{resource.machine_token_alg}\t{resource.member_access}"
                 )
+            return
+        if options["action"] == "create":
+            try:
+                made = create_resource(str(options["name"]), str(options["url"]), actor=ACTOR)
+            except ResourceRefused as error:
+                raise CommandError(str(error), returncode=1) from None
+            self.stdout.write(f"리소스를 만들었습니다: {made.url} (일반 사용자 허용: 닫힘)")
             return
         url = str(options["resource"])
         found = Resource.objects.filter(url=url).first()

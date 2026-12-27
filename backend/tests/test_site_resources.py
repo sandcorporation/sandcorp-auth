@@ -1,6 +1,7 @@
 """A client's 「사이트 리소스」 (`Client.site_resource`, #235, spec #233): the resource of the site
-a client made by the administrator logs people into. Linked, unlinked and seen with
-`manage.py clients` and in the admin. Nothing about a login reads it yet.
+a client made by the administrator logs people into. Linked, changed and seen with
+`manage.py clients` and in the admin. That a new client needs one and that a link is never
+cleared (#244) is `tests/test_site_resource_required.py`.
 
 The last tests stand for the previous release's containers, which run beside this one during a
 deploy and know nothing about the new column.
@@ -13,7 +14,7 @@ import re
 import pytest
 from django.apps.registry import Apps
 from django.core.management import CommandError, call_command
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.db.models import ProtectedError
 from django.test import Client
@@ -23,10 +24,9 @@ from django.utils import timezone
 from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import Resource, Scope
-from services.confidential_clients import create_confidential_client
 from services.machine_clients import create_machine_client
 from services.oidc import USERINFO_RESOURCE
-from services.public_clients import create_public_client
+from tests.conftest import unlink_site, unlinked_confidential_client, unlinked_public_client
 
 pytestmark = pytest.mark.django_db
 
@@ -45,11 +45,11 @@ def shop(db: None) -> Resource:
 
 
 def confidential(name: str = "Shop admin") -> OAuthClient:
-    return create_confidential_client(name, [CALLBACK], actor="test").client
+    return unlinked_confidential_client(name, [CALLBACK]).client
 
 
 def public() -> OAuthClient:
-    return create_public_client("Shop desktop", [LOOPBACK], login_info=False, actor="test")
+    return unlinked_public_client("Shop desktop", [LOOPBACK], login_info=False)
 
 
 def site_of(app: OAuthClient) -> str | None:
@@ -82,7 +82,7 @@ def listed() -> dict[str, str]:
 
 
 @pytest.mark.parametrize("make", [confidential, public])
-def test_command_links_lists_changes_and_unlinks(shop: Resource, make: object) -> None:
+def test_command_links_lists_and_changes(shop: Resource, make: object) -> None:
     assert callable(make)
     app: OAuthClient = make()
     Resource.objects.create(name="Blog", url=BLOG)
@@ -95,20 +95,13 @@ def test_command_links_lists_changes_and_unlinks(shop: Resource, make: object) -
 
     link(app, f"--resource={BLOG}")  # one only: the new one replaces the old
     assert site_of(app) == BLOG
-    link(app, "--clear")
-    assert site_of(app) is None
 
-    assert events() == [
-        change_of(app, SHOP, None),
-        change_of(app, BLOG, SHOP),
-        change_of(app, None, BLOG),
-    ]
-    assert AuditEvent.objects.filter(kind=EVENT, client_id=app.client_id).count() == 3
+    assert events() == [change_of(app, SHOP, None), change_of(app, BLOG, SHOP)]
+    assert AuditEvent.objects.filter(kind=EVENT, client_id=app.client_id).count() == 2
 
 
 def test_command_records_nothing_when_nothing_changes(shop: Resource) -> None:
     app = confidential()
-    link(app, "--clear")
     link(app, f"--resource={SHOP}")
     assert SHOP in link(app, f"--resource={SHOP}")
     assert events() == [change_of(app, SHOP, None)]
@@ -140,7 +133,7 @@ def test_command_refuses_a_client_the_administrator_did_not_make_for_people(
         ([f"--resource={USERINFO_RESOURCE}"], "로그인 정보용 내부 리소스"),
         (["--resource=https://unknown.example.com/api"], "리소스가 없습니다"),
         ([], "--resource"),
-        ([f"--resource={SHOP}", "--clear"], "--resource"),
+        ([f"--resource={SHOP}", "--clear"], "--clear"),
     ],
 )
 def test_command_refuses_the_request(shop: Resource, args: list[str], message: str) -> None:
@@ -153,7 +146,7 @@ def test_command_refuses_the_request(shop: Resource, args: list[str], message: s
 
 def test_command_refuses_an_unknown_client(shop: Resource) -> None:
     with pytest.raises(CommandError, match="클라이언트가 없습니다"):
-        call_command("clients", "site-resource", "--client-id=nobody", "--clear")
+        call_command("clients", "site-resource", "--client-id=nobody", f"--resource={SHOP}")
 
 
 @pytest.mark.parametrize(
@@ -169,7 +162,9 @@ def test_create_command_links_at_once(shop: Resource, create: list[str]) -> None
     app = OAuthClient.objects.get()
     assert site_of(app) == SHOP
     assert f"site_resource: {SHOP}" in out.getvalue()
-    assert events() == [change_of(app, SHOP, None)]
+    created = AuditEvent.objects.get(kind="client.created", client_id=app.client_id)
+    assert created.detail["site_resource"] == SHOP
+    assert events() == []  # the link is part of making it
 
 
 @pytest.mark.parametrize("url", [USERINFO_RESOURCE, "https://unknown.example.com/api"])
@@ -205,7 +200,7 @@ def test_a_linked_resource_cannot_be_deleted(shop: Resource) -> None:
     link(app, f"--resource={SHOP}")
     with pytest.raises(ProtectedError):
         shop.delete()
-    link(app, "--clear")
+    unlink_site(app)
     shop.delete()
     assert not Resource.objects.filter(url=SHOP).exists()
 
@@ -229,7 +224,7 @@ def admin_form(app: OAuthClient, site: str) -> dict[str, str]:
     }
 
 
-def test_admin_links_shows_and_unlinks_with_audit(logged_in_client: Client, shop: Resource) -> None:
+def test_admin_links_and_shows_with_audit(logged_in_client: Client, shop: Resource) -> None:
     app = confidential()
     page = logged_in_client.get(change_url(app)).content.decode()
     assert 'name="site_resource"' in page
@@ -245,9 +240,7 @@ def test_admin_links_shows_and_unlinks_with_audit(logged_in_client: Client, shop
     assert SHOP in logged_in_client.get(reverse("admin:oauth_client_changelist")).content.decode()
 
     assert logged_in_client.post(change_url(app), admin_form(app, str(shop.pk))).status_code == 302
-    assert logged_in_client.post(change_url(app), admin_form(app, "")).status_code == 302
-    assert site_of(app) is None
-    assert events() == [change_of(app, SHOP, None), change_of(app, None, SHOP)]
+    assert events() == [change_of(app, SHOP, None)]
     assert set(AuditEvent.objects.filter(kind=EVENT).values_list("actor", flat=True)) == {
         "farrar142"
     }
@@ -327,7 +320,8 @@ def test_the_previous_release_registers_clients(
     again.name = "renamed"
     again.save()  # a CIMD refresh writes the whole row
     found = OAuthClient.objects.get(pk=created.pk)
-    assert (found.name, found.site_resource, found.allows_members) == ("renamed", None, False)
+    assert (found.name, found.site_resource) == ("renamed", None)
+    assert old_client.objects.get(pk=created.pk).allows_members is False  # the kept column
 
 
 def test_the_previous_release_saving_a_linked_client_keeps_the_link(
@@ -340,15 +334,3 @@ def test_the_previous_release_saving_a_linked_client_keeps_the_link(
     seen.allows_members = True
     seen.save()  # the admin change form of the previous release writes every field it knows
     assert site_of(app) == SHOP
-
-
-def test_a_client_inserted_without_allows_members_does_not_take_members(db: None) -> None:
-    """The release that removes the column from the model (C) inserts without it."""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "INSERT INTO oauth_client (client_id, name, redirect_uris, kind, secret_hash,"
-            " registered_via, created_at, active, passkey_step_up, webhook_url,"
-            " allows_login_info, machine_scopes)"
-            " VALUES ('later', 'later', '[]', 'public', '', 'dcr', NOW(), 1, 1, '', 0, '[]')"
-        )
-    assert OAuthClient.objects.get(client_id="later").allows_members is False

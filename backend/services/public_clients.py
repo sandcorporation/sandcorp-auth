@@ -1,7 +1,8 @@
 """Public clients the owner registers (#102, ADR 0007): a program installed on one PC that
 listens on loopback and logs in with PKCE and no client secret (RFC 8252).
 
-Registered only by the owner (`manage.py clients create-public`), never by DCR/CIMD. With
+Registered only by the owner (`manage.py clients create-public`), never by DCR/CIMD, each with
+its site resource (`services.site_resources`, #244). With
 `login_info=True` the client may ask for openid/profile/email (`oauth.grants.requested_scopes`);
 then its redirect URIs are exact loopback IP URIs (`exact_loopback_redirect_uri`) and every
 /authorize shows the consent screen (`oauth.views.authorize`).
@@ -12,11 +13,12 @@ from collections.abc import Iterable
 from django.db import transaction
 
 from adapters.clock import get_clock
-from oauth.models import Client
+from oauth.models import Client, Resource
 from services import audit
 from services.confidential_clients import InvalidRedirectUri
 from services.redirect_uris import exact_loopback_redirect_uri
 from services.signing import new_client_id
+from services.site_resources import check_site_resource_url
 
 
 def public_redirect_uris(uris: Iterable[str]) -> list[str]:
@@ -44,10 +46,13 @@ def create_public_client(
     redirect_uris: Iterable[str],
     *,
     login_info: bool,
+    site_resource: Resource,
     actor: str,
     ip: str = "",
 ) -> Client:
-    """Register a public loopback client. Raises InvalidRedirectUri or ValueError (no name)."""
+    """Register a public loopback client. Raises InvalidRedirectUri, SiteResourceRefused or
+    ValueError (no name)."""
+    check_site_resource_url(site_resource.url)
     name = name.strip()
     if not name:
         raise ValueError("이름이 필요합니다")
@@ -59,6 +64,7 @@ def create_public_client(
         kind=Client.Kind.PUBLIC,
         registered_via=Client.Via.ADMIN,
         allows_login_info=login_info,
+        site_resource=site_resource,  # in the same insert: deploy D's constraint (#245)
         created_at=get_clock().now(),
     )
     audit.record(
@@ -71,6 +77,7 @@ def create_public_client(
             "name": client.name,
             "kind": client.kind,
             "login_info": login_info,
+            "site_resource": site_resource.url,
         },
     )
     return client

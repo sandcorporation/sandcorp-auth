@@ -12,7 +12,6 @@ from oauth.models import Client as OAuthClient
 from oauth.models import Consent, RefreshTokenFamily, SigningKey
 from oauth.tokens import live_family
 from services import audit
-from services.confidential_clients import create_confidential_client
 from services.consents import revoke_consent
 from services.withdrawal import withdraw_member
 from tests.conftest import (
@@ -22,6 +21,7 @@ from tests.conftest import (
     obtain_authorization_code,
     obtain_tokens,
     take_members,
+    unlinked_confidential_client,
     use_https,
 )
 
@@ -30,7 +30,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def members_proxy(db: None, signing_key: SigningKey) -> tuple[OAuthClient, str]:
-    issued = create_confidential_client(
+    issued = unlinked_confidential_client(
         "Foresight", ["https://news.sandcorp.co.kr/callback"], actor="test"
     )
     return take_members(issued.client), issued.secret

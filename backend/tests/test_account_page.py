@@ -10,14 +10,19 @@ from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import Consent, SigningKey
 from services import audit
-from services.confidential_clients import create_confidential_client
-from tests.conftest import authorize_query, make_member, take_members, use_https
+from tests.conftest import (
+    authorize_query,
+    make_member,
+    take_members,
+    unlinked_confidential_client,
+    use_https,
+)
 
 
 @pytest.fixture
 def members_proxy(db: None, signing_key: SigningKey) -> tuple[OAuthClient, str]:
     """A confidential client that allows members (login info scopes are for those only)."""
-    issued = create_confidential_client(
+    issued = unlinked_confidential_client(
         "Foresight", ["https://news.sandcorp.co.kr/callback"], actor="test"
     )
     return take_members(issued.client), issued.secret

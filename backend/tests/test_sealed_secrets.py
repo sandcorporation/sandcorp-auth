@@ -29,7 +29,6 @@ from core import secret_backfill
 from core.sealed_field import reveal
 from oauth.models import Client, SigningKey
 from services import totp, webhooks
-from services.confidential_clients import create_confidential_client
 from services.crypto import pack, unpack
 from services.signing import (
     active_signing_key,
@@ -38,6 +37,7 @@ from services.signing import (
     list_signing_keys,
     rotate_signing_key,
 )
+from tests.conftest import unlinked_confidential_client
 
 pytestmark = pytest.mark.django_db
 
@@ -173,7 +173,7 @@ def test_totp_and_webhook_secrets_are_sealed_and_read_back(owner: User) -> None:
     assert stored(TotpDevice, device.pk, "secret_sealed").startswith("enc1:")
     assert totp.secret_of(device) == secret
 
-    client = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
+    client = unlinked_confidential_client("site", ["https://site.example/cb"], actor="test").client
     shown = webhooks.set_webhook(
         client, url="https://site.example/hook", rotate_secret=False, actor="owner"
     )
@@ -195,7 +195,7 @@ def test_a_sealed_value_does_not_open_in_another_column() -> None:
 
 
 def test_a_webhook_without_a_sealed_secret_has_none_to_read() -> None:
-    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
+    site = unlinked_confidential_client("site", ["https://site.example/cb"], actor="test").client
     Client.objects.filter(pk=site.pk).update(webhook_url="https://site.example/hook")
     site.refresh_from_db()
 
@@ -221,7 +221,7 @@ def _migrate(targets: list[tuple[str, str]]) -> Any:
 def before_sealing(schema_back_at_head: None) -> tuple[Client, Any]:
     """A confidential client, then the schema as it was before the secrets were sealed. The client
     is made first: the current model has columns the old schema lacks (#212)."""
-    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
+    site = unlinked_confidential_client("site", ["https://site.example/cb"], actor="test").client
     return site, _migrate(BEFORE_SEALING)
 
 
@@ -235,8 +235,8 @@ def sealed_schema(schema_back_at_head: None) -> Any:
 def previous_release(schema_back_at_head: None) -> Client:
     """Two clients without a webhook, then one step back: the Fernet columns are still in the
     database. Returns the one the test gives a webhook URL."""
-    create_confidential_client("plain", ["https://plain.example/cb"], actor="test")
-    hooked = create_confidential_client("hooked", ["https://hooked.example/cb"], actor="t").client
+    unlinked_confidential_client("plain", ["https://plain.example/cb"], actor="test")
+    hooked = unlinked_confidential_client("hooked", ["https://hooked.example/cb"], actor="t").client
     _migrate(PREVIOUS)
     return hooked
 
@@ -431,7 +431,7 @@ def test_a_wrong_kit_key_does_not_stop_the_reads_that_need_no_secret(
 ) -> None:
     key = create_signing_key()
     device = totp.enrollment_device(owner)
-    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
+    site = unlinked_confidential_client("site", ["https://site.example/cb"], actor="test").client
     webhooks.set_webhook(site, url="https://site.example/hook", rotate_secret=False, actor="test")
     before = client.get("/.well-known/jwks.json").content
     monkeypatch.setenv("KIT_ENCRYPTION_KEYS", "k9:" + SECOND_KEY.split(":")[1])  # k1 is gone
@@ -467,7 +467,7 @@ def test_status_counts_rows_and_key_ids_and_reads_only() -> None:
 
 
 def test_status_fails_on_a_secret_that_is_missing() -> None:
-    site = create_confidential_client("site", ["https://site.example/cb"], actor="test").client
+    site = unlinked_confidential_client("site", ["https://site.example/cb"], actor="test").client
     Client.objects.filter(pk=site.pk).update(webhook_url="https://site.example/hook")
     out = io.StringIO()
 
@@ -478,7 +478,7 @@ def test_status_fails_on_a_secret_that_is_missing() -> None:
 
 
 def test_status_does_not_count_a_client_without_a_webhook_as_missing() -> None:
-    create_confidential_client("site", ["https://site.example/cb"], actor="test")
+    unlinked_confidential_client("site", ["https://site.example/cb"], actor="test")
     out = io.StringIO()
 
     call_command("secrets", "status", stdout=out)

@@ -16,11 +16,12 @@ check() { # 기대 종료 코드, 이름, 목록
   fi
 }
 
-check 0 "문서만 → 건너뜀" $'README.md\ndocs/operations.md\ndocs/adr/0001-x.md\nGLOSSARY.md\n'
+check 0 "문서만 → 건너뜀" $'README.md\ndocs/resource-servers.md\ndocs/adr/0001-x.md\nGLOSSARY.md\n'
 check 0 "docs 아래 그림도 문서" $'docs/img/a.png\n'
 check 1 "문서+코드 → 전체" $'README.md\nbackend/services/x.py\n'
 check 1 "workflow 변경 → 전체" $'.github/workflows/pr-check.yml\n'
 check 1 "시험이 여는 md → 전체" $'docs/resource-server-token-validation.md\n'
+check 1 "시험이 여는 운영 문서 → 전체" $'docs/operations.md\n'
 check 1 "이미지에 들어가는 md → 전체" $'backend/adapters/README.md\n'
 check 1 "pyproject readme → 전체" $'clients/python/README.md\n'
 check 1 "빈 목록 → 전체" ''
