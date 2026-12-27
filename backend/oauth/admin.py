@@ -29,7 +29,13 @@ from services.confidential_clients import (
     rotate_client_secret,
 )
 from services.consents import revoke_consent
-from services.members import record_members_changed, record_scope_members_changed
+from services.members import (
+    LoginInfoResourceClosed,
+    check_member_access,
+    record_member_access_changed,
+    record_members_changed,
+    record_scope_members_changed,
+)
 from services.post_logout_uris import checked_post_logout_uris, record_logout_uris_changed
 from services.public_clients import public_redirect_uris
 from services.redirect_uris import valid_redirect_uri
@@ -37,6 +43,7 @@ from services.webhooks import InvalidWebhookUrl, set_webhook, validate_webhook_u
 
 if TYPE_CHECKING:
     _ResourceAdmin = admin.ModelAdmin[Resource]
+    _ResourceForm = forms.ModelForm[Resource]
     _ClientAdmin = admin.ModelAdmin[Client]
     _ClientForm = forms.ModelForm[Client]
     from django.contrib.admin.options import _FieldsetSpec
@@ -52,6 +59,7 @@ else:  # generic only in django-stubs
     _ConsentAdmin = admin.ModelAdmin
     _AuthorizationCodeAdmin = admin.ModelAdmin
     _ResourceAdmin = admin.ModelAdmin
+    _ResourceForm = forms.ModelForm
     _ClientAdmin = admin.ModelAdmin
     _ClientForm = forms.ModelForm
     _ScopeInline = admin.TabularInline
@@ -73,14 +81,43 @@ class ScopeInline(_ScopeInline):
     fields = ["name", "description", "members_allowed"]
 
 
+class ResourceForm(_ResourceForm):
+    """The login info resource cannot be opened to members (#231)."""
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        url, access = cleaned.get("url"), cleaned.get("member_access")
+        if url and access:
+            try:
+                check_member_access(url, access)
+            except LoginInfoResourceClosed as error:
+                self.add_error("member_access", str(error))
+        return cleaned
+
+
 @admin.register(Resource)
 class ResourceAdmin(_ResourceAdmin):
     """Resources (token audiences) with their scopes edited inline."""
 
-    list_display = ["name", "url", "machine_token_alg"]
+    form = ResourceForm
+    list_display = ["name", "url", "machine_token_alg", "member_access"]
     # Read only: changed with `manage.py resources machine-token-alg`, which leaves an audit record.
     readonly_fields = ["machine_token_alg"]
     inlines = [ScopeInline]
+
+    def save_model(
+        self,
+        request: HttpRequest,
+        obj: Resource,
+        form: forms.ModelForm[Resource],
+        change: bool,
+    ) -> None:
+        previous = form.initial["member_access"] if change else Resource.MemberAccess.CLOSED
+        super().save_model(request, obj, form, change)
+        if obj.member_access != previous:
+            record_member_access_changed(
+                obj, previous, actor=request.user.get_username(), ip=client_ip(request)
+            )
 
     def save_formset(
         self,

@@ -163,9 +163,9 @@ def member_authorization(user: User, client: Client, scopes: list[str], resource
 
 
 def member_token(user: User, client: Client, scopes: list[str], resource: Resource) -> None:
-    """/token for a member: the same rules again (the client's mark may have been turned off
-    or a scope closed since the code or the refresh token was issued, the terms may have a new
-    version); any refusal is `invalid_grant`."""
+    """/token for a member: the same rules again (the client's mark may have been turned off,
+    a scope closed or the resource's `member_access` lowered since the code or the refresh token
+    was issued, the terms may have a new version); any refusal is `invalid_grant`."""
     try:
         check_member_grant(user, client, scopes, resource)
     except MemberInactive, MemberClientRefused, MemberScopeRefused, MemberTermsPending:

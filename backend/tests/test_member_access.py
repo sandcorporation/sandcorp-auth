@@ -1,17 +1,23 @@
-"""Members through any app that registered itself (#231, spec #230).
+"""A resource's 「일반 사용자 허용」 (`Resource.member_access`, #231, spec #230).
 
-A public client registered through DCR or CIMD, asking an MCP resource (path exactly `/mcp`) for
+A public client registered through DCR or CIMD, asking a resource set to 「모든 AI 앱까지」 for
 scopes that are all `members_allowed` there, accepts members without `allows_members`. Every
-other request is as before. `row_<n>` in a test name is the row of the spec's rule table.
+other request is as before. The path of the resource URL does not matter. `row_<n>` in a test
+name is the row of the spec's rule table.
 """
 
+import io
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from django.contrib.auth.models import User
+from django.core.management import CommandError, call_command
+from django.db import connection
 from django.test import Client
+from django.urls import reverse
 
 from accounts.models import TermsDocument
+from audit.models import AuditEvent
 from oauth.models import Client as OAuthClient
 from oauth.models import Resource, Scope, SigningKey
 from oauth.tokens import SandcorpTokenGenerator
@@ -39,22 +45,26 @@ from tests.test_social_login import kakao_login, kakao_user, session_user
 
 pytestmark = pytest.mark.django_db
 
-NOTES = "https://notes.example.com/mcp"
+NOTES = "https://notes.example.com/api"
+MCP_PATH = "https://notes.example.com/mcp"
+CLOSED, OUR_SITES, ALL_APPS = "closed", "our_sites", "all_apps"
 SELF_REGISTERED = ["dcr_client", "cimd_client"]
 # Row 2: at least one scope the resource did not open (`login` is not marked here).
 NOT_OPENED = ["notes.admin", "notes.read notes.admin", "login", "login notes.read"]
-# Row 3: resources that are not MCP, each with an opened scope of the same name.
-NOT_MCP = [
-    "https://notes.example.com/api",
-    "https://notes.example.com/mcp/",
-    "https://notes.example.com/v1/mcp",
-    USERINFO_RESOURCE,
+# Row 3: resources not set to 「모든 AI 앱까지」, each with an opened scope of the same name.
+NOT_FOR_ALL_APPS = [
+    (CLOSED, MCP_PATH),
+    (OUR_SITES, MCP_PATH),
+    (OUR_SITES, NOTES),
+    (CLOSED, USERINFO_RESOURCE),
 ]
 
 
-def open_resource(url: str) -> Resource:
+def open_resource(url: str, access: str = ALL_APPS) -> Resource:
     """A resource at `url` that opened `notes.read` and `notes.write` to members."""
-    resource, _ = Resource.objects.get_or_create(url=url, defaults={"name": "Notes"})
+    resource, _ = Resource.objects.get_or_create(
+        url=url, defaults={"name": "Notes", "member_access": access}
+    )
     for name, description in (("notes.read", "노트 읽기"), ("notes.write", "노트 쓰기")):
         Scope.objects.create(
             resource=resource, name=name, description=description, members_allowed=True
@@ -166,11 +176,16 @@ def test_row_2_one_scope_that_is_not_opened_is_refused(
         generate(app, member, scope, notes)
 
 
-@pytest.mark.parametrize("url", NOT_MCP)
-def test_row_3_a_resource_that_is_not_mcp_is_refused(
-    member_client: Client, member: User, dcr_client: OAuthClient, signing_key: SigningKey, url: str
+@pytest.mark.parametrize(("access", "url"), NOT_FOR_ALL_APPS)
+def test_row_3_a_resource_not_set_to_all_apps_is_refused(
+    member_client: Client,
+    member: User,
+    dcr_client: OAuthClient,
+    signing_key: SigningKey,
+    access: str,
+    url: str,
 ) -> None:
-    resource = open_resource(url)
+    resource = open_resource(url, access)
     use_https(member_client)
     target = authorize_url(dcr_client, resource=url)
     assert redirect_error(member_client.get(target)) == "access_denied"
@@ -211,14 +226,12 @@ def test_row_4_a_machine_client_gets_nothing_for_a_member(
 # --- row 5: a client that allows members --------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("resource", "scope"), [(NOTES, "login"), ("https://notes.example.com/api", "notes.read")]
-)
+@pytest.mark.parametrize(("resource", "scope"), [(NOTES, "login"), (MCP_PATH, "notes.read")])
 def test_row_5_a_client_that_allows_members_is_as_before(
     member_client: Client, notes: Resource, dcr_client: OAuthClient, resource: str, scope: str
 ) -> None:
     if resource != NOTES:
-        open_resource(resource)
+        open_resource(resource, CLOSED)
     OAuthClient.objects.filter(pk=dcr_client.pk).update(allows_members=True)
     code, verifier = obtain_authorization_code(
         member_client, dcr_client, resource=resource, scope=scope
@@ -366,11 +379,12 @@ def test_row_7_owner_passkey_session_is_as_before(
     assert claims["amr"] == ["pop"] and "acct" not in claims
 
 
-# --- row 8: the scope closes ---------------------------------------------------------------------
+# --- row 8: the scope closes or the resource is lowered ------------------------------------------
 
 
-def test_row_8_closing_the_scope_ends_the_connection(
-    member_client: Client, notes: Resource, dcr_client: OAuthClient
+@pytest.mark.parametrize("change", ["scope closed", CLOSED, OUR_SITES])
+def test_row_8_closing_the_scope_or_lowering_the_resource_ends_the_connection(
+    member_client: Client, notes: Resource, dcr_client: OAuthClient, change: str
 ) -> None:
     code, verifier = obtain_authorization_code(
         member_client, dcr_client, resource=NOTES, scope="notes.read"
@@ -379,7 +393,13 @@ def test_row_8_closing_the_scope_ends_the_connection(
     pending, pending_verifier = obtain_authorization_code(
         member_client, dcr_client, resource=NOTES, scope="notes.read"
     )
-    Scope.objects.filter(resource=notes, name="notes.read").update(members_allowed=False)
+    if change == "scope closed":
+        Scope.objects.filter(resource=notes, name="notes.read").update(members_allowed=False)
+    else:
+        call_command(
+            "resources", "member-access", f"--resource={NOTES}", f"--access={change}",
+            stdout=io.StringIO(),
+        )  # fmt: skip
     exchanged = exchange_code(member_client, dcr_client, pending, pending_verifier)
     assert (exchanged.status_code, exchanged.json()["error"]) == (400, "invalid_grant")
     refreshed = refresh(member_client, dcr_client, tokens["refresh_token"])
@@ -421,7 +441,8 @@ def test_row_9_signed_out_person_signs_up_and_reaches_consent(
     "target",
     [
         "not opened",
-        "not mcp",
+        "closed resource",
+        "our sites only",
         "admin client",
         "two resources",
         "two scopes",
@@ -432,13 +453,16 @@ def test_row_9_signed_out_person_signs_up_and_reaches_consent(
 def test_row_10_signed_out_login_screen_of_any_other_request_has_no_social_button(
     client: Client, notes: Resource, dcr_client: OAuthClient, target: str
 ) -> None:
-    api = "https://notes.example.com/api"
-    open_resource(api)
+    closed = MCP_PATH
+    open_resource(closed, CLOSED)
+    ours = "https://notes.example.com/ours"
+    open_resource(ours, OUR_SITES)
     urls = {
         "not opened": authorize_url(dcr_client, scope="notes.read notes.admin"),
-        "not mcp": authorize_url(dcr_client, resource=api),
+        "closed resource": authorize_url(dcr_client, resource=closed),
+        "our sites only": authorize_url(dcr_client, resource=ours),
         "admin client": authorize_url(admin_client("confidential")),
-        "two resources": authorize_url(dcr_client) + "&" + urlencode({"resource": api}),
+        "two resources": authorize_url(dcr_client) + "&" + urlencode({"resource": closed}),
         "two scopes": authorize_url(dcr_client) + "&scope=notes.admin",
         "unknown resource": authorize_url(dcr_client, resource="https://x.example.com/mcp"),
         "no scope": "/authorize?" + authorize_query(dcr_client, resource=NOTES, scope=None),
@@ -450,3 +474,108 @@ def test_row_10_signed_out_login_screen_of_any_other_request_has_no_social_butto
     assert "data-provider" not in screen.content.decode()
     start = client.get("/login/kakao?" + urlencode({"next": url}))
     assert start["Location"] == "/login?" + urlencode({"next": url})
+
+
+# --- the value: default, command, admin, audit ----------------------------------------------------
+
+
+def member_access(url: str) -> str:
+    return Resource.objects.get(url=url).member_access
+
+
+def set_member_access(url: str, access: str) -> str:
+    out = io.StringIO()
+    call_command(
+        "resources", "member-access", f"--resource={url}", f"--access={access}", stdout=out
+    )
+    return out.getvalue()
+
+
+def access_events() -> list[dict[str, str]]:
+    events = AuditEvent.objects.filter(kind="resource.member_access_changed").order_by("pk")
+    return [event.detail for event in events]
+
+
+def test_a_resource_inserted_without_the_column_is_closed(db: None) -> None:
+    """The release before this one keeps creating resources without the column."""
+    with connection.cursor() as cursor:
+        cursor.execute("INSERT INTO oauth_resource (name, url) VALUES (%s, %s)", ["Notes", NOTES])
+    assert member_access(NOTES) == CLOSED
+
+
+def test_command_turns_the_value_up_and_down_and_lists_it(db: None) -> None:
+    Resource.objects.create(name="Notes", url=NOTES)
+    listed = io.StringIO()
+    call_command("resources", "list", stdout=listed)
+    assert f"{NOTES}\tEdDSA\tclosed" in listed.getvalue()
+
+    assert "all_apps" in set_member_access(NOTES, ALL_APPS)
+    assert member_access(NOTES) == ALL_APPS
+    listed = io.StringIO()
+    call_command("resources", "list", stdout=listed)
+    assert f"{NOTES}\tEdDSA\tall_apps" in listed.getvalue()
+
+    set_member_access(NOTES, OUR_SITES)
+    set_member_access(NOTES, CLOSED)
+    assert member_access(NOTES) == CLOSED
+    assert access_events() == [
+        {"resource": NOTES, "member_access": ALL_APPS, "previous": CLOSED},
+        {"resource": NOTES, "member_access": OUR_SITES, "previous": ALL_APPS},
+        {"resource": NOTES, "member_access": CLOSED, "previous": OUR_SITES},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("url", "access"),
+    [
+        (NOTES, "everyone"),
+        ("https://unknown.example.com/api", ALL_APPS),
+        (USERINFO_RESOURCE, ALL_APPS),
+        (USERINFO_RESOURCE, OUR_SITES),
+    ],
+)
+def test_command_refuses(db: None, url: str, access: str) -> None:
+    Resource.objects.create(name="Notes", url=NOTES)
+    with pytest.raises(CommandError):
+        set_member_access(url, access)
+    assert set(Resource.objects.values_list("member_access", flat=True)) == {CLOSED}
+    assert access_events() == []
+
+
+def admin_form(url: str, access: str) -> dict[str, str]:
+    """The resource admin form with no scopes of its own."""
+    return {
+        "name": "Notes",
+        "url": url,
+        "member_access": access,
+        "scopes-TOTAL_FORMS": "0",
+        "scopes-INITIAL_FORMS": "0",
+        "scopes-MIN_NUM_FORMS": "0",
+        "scopes-MAX_NUM_FORMS": "1000",
+    }
+
+
+def test_admin_chooses_the_value_and_records_it(logged_in_client: Client) -> None:
+    add = reverse("admin:oauth_resource_add")
+    assert "아직 효과가 없습니다" in logged_in_client.get(add).content.decode()
+
+    assert logged_in_client.post(add, admin_form(NOTES, ALL_APPS)).status_code == 302
+    created = Resource.objects.get(url=NOTES)
+    change = reverse("admin:oauth_resource_change", args=[created.pk])
+    assert logged_in_client.post(change, admin_form(NOTES, ALL_APPS)).status_code == 302
+    assert logged_in_client.post(change, admin_form(NOTES, CLOSED)).status_code == 302
+    assert member_access(NOTES) == CLOSED
+    assert access_events() == [
+        {"resource": NOTES, "member_access": ALL_APPS, "previous": CLOSED},
+        {"resource": NOTES, "member_access": CLOSED, "previous": ALL_APPS},
+    ]
+
+
+def test_admin_cannot_turn_the_login_info_resource_on(logged_in_client: Client) -> None:
+    resource = Resource.objects.get(url=USERINFO_RESOURCE)
+    change = reverse("admin:oauth_resource_change", args=[resource.pk])
+    refused = logged_in_client.post(change, admin_form(USERINFO_RESOURCE, ALL_APPS))
+    assert refused.status_code == 200  # the form again, with the error
+    assert "로그인 정보용 내부 리소스" in refused.content.decode()
+    assert member_access(USERINFO_RESOURCE) == CLOSED
+    assert access_events() == []

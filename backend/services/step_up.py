@@ -7,7 +7,7 @@ TOTP login and dropped by a social login.
 
 Without a strong session the owner gets only a member-level grant (`member_level`: a client
 marked `allows_members`, scopes within `member_scopes(resource)`). That is narrower than what a
-member may get: the opening of MCP scopes to self-registered apps (#231,
+member may get: a resource's opening to self-registered apps (`all_apps`, #231,
 `services.members.client_accepts_members`) does not count for the owner.
 Everything else — the admin screens, owner-only clients and scopes — sends the owner to the
 password + TOTP screen first (step-up) and back afterwards. Codes and refresh tokens issued in

@@ -1,6 +1,5 @@
 from datetime import datetime
 from typing import Final
-from urllib.parse import urlsplit
 
 from authlib.oauth2.rfc6749 import AuthorizationCodeMixin, ClientMixin, TokenMixin
 from django.conf import settings
@@ -90,6 +89,11 @@ class SigningKey(models.Model):
 class Resource(models.Model):
     """A site protected by tokens. `url` is the token audience (`aud`) and `resource` value."""
 
+    class MemberAccess(models.TextChoices):
+        CLOSED = "closed", "닫힘"
+        OUR_SITES = "our_sites", "우리 사이트만"
+        ALL_APPS = "all_apps", "모든 AI 앱까지"
+
     name = models.CharField(max_length=100)
     url = models.URLField(unique=True)
     # How the access tokens of machine clients bound to this resource are signed (#223): EdDSA,
@@ -101,6 +105,24 @@ class Resource(models.Model):
         default=SigningKey.Algorithm.EDDSA,
         db_default=SigningKey.Algorithm.EDDSA,
     )
+    # Who may connect for members (#231, spec #230). Set with `manage.py resources member-access`
+    # or in the admin; both refuse to open the login info resource. db_default: the release before
+    # this one keeps creating resources without the column.
+    member_access = models.CharField(
+        "일반 사용자 허용",
+        max_length=16,
+        choices=MemberAccess.choices,
+        default=MemberAccess.CLOSED,
+        db_default=MemberAccess.CLOSED,
+        help_text=(
+            "닫힘: 일반 사용자에게 열지 않습니다. "
+            "우리 사이트만: 관리자가 등록한 클라이언트에게만 엽니다(아직 효과가 없습니다). "
+            "모든 AI 앱까지: 스스로 등록한 AI 앱도 연 스코프를 받습니다. "
+            "관리자가 등록한 클라이언트는 이 값과 상관없이 "
+            "클라이언트의 「일반 사용자 허용」을 "
+            "따릅니다."
+        ),
+    )
 
     class Meta:
         verbose_name = "리소스"
@@ -108,11 +130,6 @@ class Resource(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} ({self.url})"
-
-    @property
-    def is_mcp(self) -> bool:
-        """An MCP server: the path of the registered URL is exactly `/mcp` (#231)."""
-        return urlsplit(self.url).path == "/mcp"
 
 
 # Scope names a member may never hold, whatever the resource says (ADR 0003).
