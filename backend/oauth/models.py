@@ -14,6 +14,7 @@ from core.sealed_field import SealedField
 from services.redirect_uris import (
     ALLOWED_GRANT_TYPES,
     CLIENT_CREDENTIALS,
+    loopback_redirect_uri,
     redirect_uri_matches,
 )
 
@@ -259,6 +260,15 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
         """A public client that may ask for login info scopes (ADR 0007): registered by the
         owner with the mark on. The CheckConstraint keeps DCR/CIMD rows out; this checks again."""
         return self.is_public and self.registered_via == self.Via.ADMIN and self.allows_login_info
+
+    def asks_consent_every_time(self, redirect_uri: str) -> bool:
+        """Whether /authorize shows the consent screen for a code going to `redirect_uri` even
+        when a live consent covers the scopes (RFC 8252 §8.6): a login info public client
+        always (ADR 0007), a self-registered one (DCR, CIMD) when the address is loopback."""
+        if self.public_login_info:
+            return True
+        self_registered = self.registered_via in (self.Via.DCR, self.Via.CIMD)
+        return self.is_public and self_registered and loopback_redirect_uri(redirect_uri)
 
     # authlib ClientMixin
 

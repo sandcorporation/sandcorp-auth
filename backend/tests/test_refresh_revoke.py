@@ -423,9 +423,9 @@ def test_revocation_needs_a_known_client_and_a_token(
 
 
 def test_admin_consent_revocation_cuts_the_family_and_asks_again(
-    owner_client: Client, dcr_client: OAuthClient
+    owner_client: Client, cimd_client: OAuthClient
 ) -> None:
-    tokens = obtain_tokens(owner_client, dcr_client)
+    tokens = obtain_tokens(owner_client, cimd_client)
     consent = Consent.objects.get()
 
     response = owner_client.post(
@@ -438,24 +438,24 @@ def test_admin_consent_revocation_cuts_the_family_and_asks_again(
     assert consent.revoked_at is not None
     family = RefreshTokenFamily.objects.get()
     assert family.revoked_reason == "consent_revoked"
-    assert error_of(refresh(owner_client, dcr_client, str(tokens["refresh_token"]))) == (
+    assert error_of(refresh(owner_client, cimd_client, str(tokens["refresh_token"]))) == (
         "invalid_grant"
     )
     event = AuditEvent.objects.get(kind="consent.revoked")
     assert event.actor == "farrar142"
-    assert event.client_id == dcr_client.client_id
+    assert event.client_id == cimd_client.client_id
     assert event.detail == {
         "resource": PORTFOLIO,
         "scope": "admin",
         "reason": "consent_revoked",
         "families": [family.pk],
     }
-    screen = owner_client.get("/authorize?" + authorize_query(dcr_client))
+    screen = owner_client.get("/authorize?" + authorize_query(cimd_client))
     assert screen.status_code == 200  # the consent screen again
 
 
-def test_admin_family_revocation(owner_client: Client, dcr_client: OAuthClient) -> None:
-    tokens = obtain_tokens(owner_client, dcr_client)
+def test_admin_family_revocation(owner_client: Client, cimd_client: OAuthClient) -> None:
+    tokens = obtain_tokens(owner_client, cimd_client)
     family = RefreshTokenFamily.objects.get()
 
     response = owner_client.post(
@@ -466,14 +466,14 @@ def test_admin_family_revocation(owner_client: Client, dcr_client: OAuthClient) 
     assert response.status_code == 302, response.content
     family.refresh_from_db()
     assert family.revoked_reason == "revoked_by_admin"
-    assert error_of(refresh(owner_client, dcr_client, str(tokens["refresh_token"]))) == (
+    assert error_of(refresh(owner_client, cimd_client, str(tokens["refresh_token"]))) == (
         "invalid_grant"
     )
     event = AuditEvent.objects.get(kind="token.revoked")
     assert event.actor == "farrar142"
     assert event.detail["reason"] == "revoked_by_admin"
     assert Consent.objects.get().revoked_at is None  # the consent stays: no screen next time
-    assert owner_client.get("/authorize?" + authorize_query(dcr_client)).status_code == 302
+    assert owner_client.get("/authorize?" + authorize_query(cimd_client)).status_code == 302
 
 
 def test_admin_lists_refresh_tokens_without_hashes(
