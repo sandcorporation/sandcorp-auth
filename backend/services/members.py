@@ -6,7 +6,9 @@ an email. It has no usable password and is never staff. Its tokens carry the acc
 `acct=member` (the owner's tokens carry none, so they stay exactly as before), and it may hold
 only `MEMBER_SCOPES` (login and the login info scopes) plus the scopes the requested resource
 marked `Scope.members_allowed` (#47; `member_scopes`), never a resource's `admin` or `editor`.
-Only a client marked `allows_members` may get a code or a token for a member.
+A client gets a code or a token for a member only where `client_accepts_members` says so: it
+is marked `allows_members`, or it registered itself and asks an MCP resource for scopes that
+resource opened (#231).
 """
 
 from dataclasses import dataclass
@@ -51,7 +53,7 @@ class MemberInactive(Exception):
 
 
 class MemberClientRefused(Exception):
-    """The client does not allow members."""
+    """The client does not accept members for this request (`client_accepts_members`)."""
 
 
 class MemberTermsPending(Exception):
@@ -173,25 +175,47 @@ def member_email_verified(user: User) -> bool:
     return member is not None and member.email_verified
 
 
-def member_scopes(resource: Resource) -> frozenset[str]:
-    """The scope names a member may hold in a request for `resource`: `MEMBER_SCOPES` plus the
-    scopes *of this resource* marked `members_allowed` (#47). The same name in another resource
-    does not count."""
+def opened_scopes(resource: Resource) -> frozenset[str]:
+    """The scopes *of this resource* marked `members_allowed` (#47). The same name in another
+    resource does not count."""
     marked = resource.scopes.filter(members_allowed=True).exclude(name__in=NEVER_MEMBER_SCOPES)
-    return MEMBER_SCOPES | frozenset(marked.values_list("name", flat=True))
+    return frozenset(marked.values_list("name", flat=True))
+
+
+def member_scopes(resource: Resource) -> frozenset[str]:
+    """The scope names a member may hold in a request for `resource`: `MEMBER_SCOPES` plus
+    `opened_scopes`."""
+    return MEMBER_SCOPES | opened_scopes(resource)
+
+
+def client_accepts_members(client: Client, scopes: list[str], resource: Resource) -> bool:
+    """Whether `client` takes a member for `scopes` of `resource`: it is marked
+    `allows_members`, or it registered itself (a public DCR or CIMD client) and asks an MCP
+    resource for opened scopes only (#231). /authorize, /token, the token generator and the
+    login screen all ask here; what a member may hold at all is `member_scopes`."""
+    if client.allows_members:
+        return True
+    return (
+        client.is_public
+        and client.registered_via in (Client.Via.DCR, Client.Via.CIMD)
+        and resource.is_mcp
+        and bool(scopes)
+        and set(scopes) <= opened_scopes(resource)
+    )
 
 
 def check_member_grant(user: User, client: Client, scopes: list[str], resource: Resource) -> None:
-    """For a member: the client must allow members, every scope must be a member scope for
-    `resource` (`member_scopes`), and it must have agreed to the current terms (#37). Raises
-    MemberClientRefused /
-    MemberScopeRefused / MemberTermsPending, in that order; does nothing for the owner.
-    An inactive account (a withdrawn member, #39) is refused first: MemberInactive."""
+    """For a member: the client must accept members for this request
+    (`client_accepts_members`), every scope must be a member scope for `resource`
+    (`member_scopes`), and it must have agreed to the current terms (#37). Raises
+    MemberClientRefused / MemberScopeRefused / MemberTermsPending, in that order; does nothing
+    for the owner. An inactive account (a withdrawn member, #39) is refused first:
+    MemberInactive."""
     if not user.is_active or not User.objects.filter(pk=user.pk, is_active=True).exists():
         raise MemberInactive(user.get_username())
     if not is_member(user):
         return
-    if not client.allows_members:
+    if not client_accepts_members(client, scopes, resource):
         raise MemberClientRefused(client.client_id)
     refused = sorted(set(scopes) - member_scopes(resource))
     if refused:

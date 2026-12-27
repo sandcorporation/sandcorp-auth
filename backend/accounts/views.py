@@ -103,7 +103,7 @@ def login_view(request: HttpRequest) -> HttpResponse:
         error = locked_message(wait) if wait else "아이디 또는 비밀번호가 맞지 않습니다."
     notices = take_login_notices(request)
     why = str(request.POST.get("why") or request.GET.get("why") or "")
-    signs_up = members_may_sign_in(app)
+    signs_up = members_may_sign_in(app, next_url)
     # The owner sent back to enroll OTP (no app asking): the plain administrator login, with
     # no passkey or social button — either would come straight back here (#217).
     owner_only = OWNER_ENROLLMENT_NOTICE in notices and app is None

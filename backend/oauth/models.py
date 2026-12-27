@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Final
+from urllib.parse import urlsplit
 
 from authlib.oauth2.rfc6749 import AuthorizationCodeMixin, ClientMixin, TokenMixin
 from django.conf import settings
@@ -107,6 +108,11 @@ class Resource(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} ({self.url})"
+
+    @property
+    def is_mcp(self) -> bool:
+        """An MCP server: the path of the registered URL is exactly `/mcp` (#231)."""
+        return urlsplit(self.url).path == "/mcp"
 
 
 # Scope names a member may never hold, whatever the resource says (ADR 0003).
