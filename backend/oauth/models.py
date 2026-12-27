@@ -90,6 +90,11 @@ class SigningKey(models.Model):
 class Resource(models.Model):
     """A site protected by tokens. `url` is the token audience (`aud`) and `resource` value."""
 
+    class MemberAccess(models.TextChoices):
+        CLOSED = "closed", "닫힘"
+        OUR_SITES = "our_sites", "우리 사이트만"
+        ALL_APPS = "all_apps", "모든 AI 앱까지"
+
     name = models.CharField(max_length=100)
     url = models.URLField(unique=True)
     # How the access tokens of machine clients bound to this resource are signed (#223): EdDSA,
@@ -100,6 +105,24 @@ class Resource(models.Model):
         choices=SigningKey.Algorithm.choices,
         default=SigningKey.Algorithm.EDDSA,
         db_default=SigningKey.Algorithm.EDDSA,
+    )
+    # Who may connect for members (#231, spec #230). Set with `manage.py resources member-access`
+    # or in the admin; both refuse to open the login info resource. db_default: the release before
+    # this one keeps creating resources without the column.
+    member_access = models.CharField(
+        "일반 사용자 허용",
+        max_length=16,
+        choices=MemberAccess.choices,
+        default=MemberAccess.CLOSED,
+        db_default=MemberAccess.CLOSED,
+        help_text=(
+            "닫힘: 일반 사용자에게 열지 않습니다. "
+            "우리 사이트만: 관리자가 등록한 클라이언트에게만 엽니다(아직 효과가 없습니다). "
+            "모든 AI 앱까지: 스스로 등록한 AI 앱도 연 스코프를 받습니다. "
+            "관리자가 등록한 클라이언트는 이 값과 상관없이 "
+            "클라이언트의 「일반 사용자 허용」을 "
+            "따릅니다."
+        ),
     )
 
     class Meta:
@@ -185,7 +208,9 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
     registered_via = models.CharField(max_length=8, choices=Via.choices)
     created_at = models.DateTimeField()
     active = models.BooleanField(default=True)
-    # "Allows members" (ADR 0003): only then may a member's session get a code or a token here.
+    # "Allows members" (ADR 0003): a member's session may get a code or a token here. Off, it
+    # still may when this is a public client registered by DCR or CIMD asking only for scopes
+    # that a resource set to all AI apps opened (#231, `services.members.client_accepts_members`).
     allows_members = models.BooleanField(
         "일반 사용자 허용",
         default=False,

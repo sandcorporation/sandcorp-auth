@@ -145,8 +145,9 @@ def requested_scopes(request: OAuth2Request, client: Client, resource: Resource)
 
 
 def member_authorization(user: User, client: Client, scopes: list[str], resource: Resource) -> None:
-    """/authorize for a member (ADR 0003): `access_denied` from a client that does not allow
-    members, `invalid_scope` for any scope a member may not hold (`admin`, `editor`, ...).
+    """/authorize for a member (ADR 0003): `access_denied` from a client that does not accept
+    members for this request (`client_accepts_members`), `invalid_scope` for any scope a member
+    may not hold (`admin`, `editor`, ...).
     MemberTermsPending (#37) is not an OAuth error: it goes up to the view, which shows the
     terms screen first."""
     try:
@@ -162,9 +163,9 @@ def member_authorization(user: User, client: Client, scopes: list[str], resource
 
 
 def member_token(user: User, client: Client, scopes: list[str], resource: Resource) -> None:
-    """/token for a member: the same rules again (the client's mark may have been turned off
-    since the code or the refresh token was issued, the terms may have a new version); any
-    refusal is `invalid_grant`."""
+    """/token for a member: the same rules again (the client's mark may have been turned off,
+    a scope closed or the resource's `member_access` lowered since the code or the refresh token
+    was issued, the terms may have a new version); any refusal is `invalid_grant`."""
     try:
         check_member_grant(user, client, scopes, resource)
     except MemberInactive, MemberClientRefused, MemberScopeRefused, MemberTermsPending:

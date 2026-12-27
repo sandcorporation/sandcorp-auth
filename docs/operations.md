@@ -155,8 +155,9 @@ compose가 직접 넣으므로 `.env`에 두지 않는 것: `DJANGO_DEBUG`(운�
 | PC 프로그램(loopback) 공개 클라이언트 만들기(#102, ADR 0007) | `manage clients create-public --name <이름> --redirect-uri http://127.0.0.1:<포트>/<경로> [--redirect-uri …] [--login-info] [--allow-members]` | 한 PC에 깔려 loopback에서 도는 프로그램용. 시크릿 없음·PKCE S256·`token_endpoint_auth_method=none`. redirect는 `127.0.0.1`·`[::1]`의 http, 포트를 꼭 적고 **포트까지 정확히 일치**(`localhost`·https는 종료 코드 1). `--login-info`면 `openid`·`profile`·`email`을 받고(없으면 `invalid_scope`), 로그인마다 동의 화면이 뜬다. 표시는 만들 때만 정한다(admin 읽기 전용, DCR·CIMD에는 켤 수 없다). 기본은 대표만(`--allow-members`로 일반 사용자). 감사 `client.created`(kind=public, login_info). 끄기는 admin 「비활성」. 예: `manage clients create-public --name "내 프로그램" --redirect-uri http://127.0.0.1:8090/auth/callback --login-info` |
 | 앱 로그아웃 뒤 돌아갈 주소 등록(#225, ADR 0008) | `manage clients logout-uris --client-id=<id> --uri https://<앱>/<경로> [--uri …]`(주면 전부 바뀐다) / `--clear`(비움), 또는 admin 클라이언트 변경 화면 「로그아웃 후 돌아갈 URI」(JSON 목록) | 앱이 `post_logout_redirect_uri`로 보낼 값과 **글자 그대로**(끝 슬래시 포함) 같아야 한다. 기밀 클라이언트는 https만, 공개는 https 또는 loopback http. 등록 안 된 주소는 로그인 화면에서 끝난다. 감사 `client.logout_uris_changed`. 앱은 `end_session_endpoint`(discovery)로 `id_token_hint`(받아 둔 ID 토큰)·`client_id`·`post_logout_redirect_uri`·`state`를 GET/POST로 보낸다 |
 | 클라이언트 목록 | `manage clients list` | `client_id  kind  registered_via  active|inactive  name  redirect_uris  members=on|off  webhook=…[  login_info=on][  logout_uris=…]` (기계 클라이언트는 redirect_uris 자리에 `resource=<URL> scope=<스코프…>`) |
-| 일반 사용자 허용 켜기·끄기 | `manage clients members --client-id=<id> --allow` / `--deny`, 만들 때 `create-confidential … --allow-members`, 또는 admin 클라이언트 변경 화면 「일반 사용자 허용」 | 기본 꺼짐. 켜진 클라이언트만 일반 사용자(소셜 로그인 계정)에게 코드·토큰을 준다(ADR 0003). 감사 `client.members_changed`. 대표만 받는 기존 사이트(portfolio, 뉴스, metrics, oauth2-proxy)는 켜지 않는다 |
-| 스코프의 일반 사용자 허용 켜기·끄기(#47) | `manage scopes members --resource <url> --name <scope> --allow` / `--deny`, 또는 admin 리소스 변경 화면의 스코프 줄 「일반 사용자 허용」 | 기본 꺼짐. 켜진 스코프는 그 리소스를 요청한 일반 사용자도 받는다(리소스 기준 — 다른 리소스의 같은 이름은 상관없다). `admin`·`editor`는 켤 수 없다(종료 코드 1). 감사 `scope.members_changed`. Flow MCP: `manage scopes members --resource https://flow.sandcorp.co.kr/mcp --name flow.read --allow`, 같은 식으로 `--name flow.write` |
+| 일반 사용자 허용 켜기·끄기 | `manage clients members --client-id=<id> --allow` / `--deny`, 만들 때 `create-confidential … --allow-members`, 또는 admin 클라이언트 변경 화면 「일반 사용자 허용」 | 기본 꺼짐. 켜진 클라이언트는 일반 사용자(소셜 로그인 계정)에게 코드·토큰을 준다(ADR 0003). 꺼져 있어도 DCR·CIMD로 스스로 등록한 공개 클라이언트가 「모든 AI 앱까지」인 리소스에 그 리소스가 연 스코프만(하나 이상) 요청하면 준다(#231, 아래 「리소스의 일반 사용자 허용」) — `--deny`로는 막히지 않는다. 감사 `client.members_changed`. 대표만 받는 기존 사이트(portfolio, 뉴스, metrics, oauth2-proxy)는 켜지 않는다 |
+| 리소스의 일반 사용자 허용 켜기·보기·내리기(#231) | 켜기 `manage resources member-access --resource <url> --access all_apps`, 보기 `manage resources list`, 내리기 `manage resources member-access --resource <url> --access closed`, 또는 admin 리소스 변경 화면 「일반 사용자 허용」 | 값: `closed` 닫힘(기본) — 일반 사용자에게 열지 않음, `our_sites` 우리 사이트만 — 관리자가 등록한 클라이언트로만(아직 효과 없음), `all_apps` 모든 AI 앱까지 — 스스로 등록한 AI 앱(DCR·CIMD)도 연 스코프를 받음. 관리자가 등록한 클라이언트는 지금은 값과 상관없이 클라이언트의 「일반 사용자 허용」을 따른다. 내리면 그 값으로 이어진 연결은 다음 갱신부터 `invalid_grant`. 로그인 정보용 내부 리소스는 열 수 없다(종료 코드 1). `list`는 `리소스 URL  기계 토큰 알고리즘  값`(탭 구분). 감사 `resource.member_access_changed`(새 값·옛 값) |
+| 스코프의 일반 사용자 허용 켜기·끄기(#47) | `manage scopes members --resource <url> --name <scope> --allow` / `--deny`, 또는 admin 리소스 변경 화면의 스코프 줄 「일반 사용자 허용」 | 기본 꺼짐. 켜진 스코프는 그 리소스를 요청한 일반 사용자도 받는다(리소스 기준 — 다른 리소스의 같은 이름은 상관없다). `admin`·`editor`는 켤 수 없다(종료 코드 1). **「모든 AI 앱까지」인 리소스의 스코프를 여는 일은 곧 모든 AI 앱(DCR·CIMD)에 여는 일이다** — 클라이언트의 「일반 사용자 허용」이 꺼진 앱도 받는다(#231). 막으려면 리소스의 값을 내리거나 스코프를 닫거나(`--deny`, 다음 갱신부터 `invalid_grant`) 클라이언트를 비활성으로 둔다(아래 「클라이언트 폐기」). 감사 `scope.members_changed`. Flow MCP: `manage scopes members --resource https://flow.sandcorp.co.kr/mcp --name flow.read --allow`, 같은 식으로 `--name flow.write` |
 | 스코프 목록 | `manage scopes list [--resource <url>]` | `리소스 URL  스코프  members=on|off`(탭 구분) |
 | 클라이언트 폐기 | admin → 클라이언트(`/<admin>/oauth/client/`) → 고르고 action 「선택한 클라이언트 폐기(비활성)」 | 이후 인가·토큰 요청이 거부된다 |
 | CIMD 캐시 비우기 | 같은 목록 → action 「CIMD 캐시 비우기」 | 다음 요청 때 메타데이터 문서를 다시 가져온다 |
@@ -413,7 +414,7 @@ auth는 새 앱을 만들지 않고 codemit이 쓰는 **기존 카카오 비즈 
 ### 넣은 뒤 확인
 
 1. `.env`에 `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`(GitHub를 켤 때는 `GITHUB_CLIENT_ID`·`GITHUB_CLIENT_SECRET`도)을 넣고 재배포한다(Google 두 값은 비워 둔다).
-2. 일반 사용자를 허용한 클라이언트(`clients members --client-id=<id> --allow`)의 `/authorize`로 가면 로그인 화면에 「Kakao로 계속하기」가 보인다(Google은 보류라 없다). 허용하지 않은 클라이언트나 `/login`을 바로 열면 비밀번호 폼만 보인다.
+2. 일반 사용자를 허용한 클라이언트(`clients members --client-id=<id> --allow`)나 「모든 AI 앱까지」인 리소스의 연 스코프를 요청한 AI 앱(3절, #231)의 `/authorize`로 가면 로그인 화면에 「Kakao로 계속하기」가 보인다(Google은 보류라 없다). 일반 사용자를 받지 않는 요청이나 `/login`을 바로 열면 비밀번호 폼만 보인다.
 3. 각 버튼으로 끝까지 로그인해 본 뒤 admin의 감사 로그에 `member.created`·`login.social_succeeded`가 남는지 본다. 실패하면 `login.social_failed`의 `reason`을 본다(`google_token_status_400`·`kakao_token_status_401`·`github_no_access_token`이면 대개 Redirect URI나 시크릿 불일치).
 
 ## 10. 약관 문서(#37)
@@ -527,10 +528,10 @@ docker exec -it sandcorp-auth-web-1 python manage.py terms list   # 두 줄 모�
 
 대표 계정도 「내 계정」(`/account`)에서 카카오·GitHub·Google 로그인을 연결·해제할 수 있다(비밀번호+TOTP로 들어온 세션에서만; 대표는 마지막 연결도 해제할 수 있다). 다른 계정(일반 사용자)에 이미 연결된 소셜 로그인은 연결되지 않는다 — 그때는 11절 「계정 합치기」.
 
-- 소셜 로그인으로 들어온 대표 세션은 `sub`=대표(`farrar142`)로 **일반 사용자가 받을 수 있는 요청만** 받는다: 클라이언트가 일반 사용자를 받고(`allows_members`), 스코프가 그 리소스의 일반 사용자 스코프 안. 그런 코드·토큰에는 `amr: ["fed"]`가 실린다(사이트 규칙 `docs/resource-server-token-validation.md` T12·A4).
-- 관리 화면(`/<DJANGO_ADMIN_PATH>`), 대표 전용 클라이언트·스코프(`admin`·`editor`, 일반 사용자를 받지 않는 클라이언트의 `login` 등), 「내 계정」의 연결·해제는 **최근 비밀번호+TOTP**가 있어야 열린다. 소셜 세션이면 비밀번호+TOTP 화면(`/login?next=…`)으로 보낸 뒤 원래 곳으로 돌아온다.
+- 소셜 로그인으로 들어온 대표 세션은 `sub`=대표(`farrar142`)로 **일반 사용자가 받을 수 있는 요청만** 받는다: 클라이언트의 「일반 사용자 허용」(`allows_members`)이 켜져 있고 스코프가 그 리소스의 일반 사용자 스코프 안(「모든 AI 앱까지」로만 열리는 AI 앱의 요청(#231)은 여기 들지 않는다). 그런 코드·토큰에는 `amr: ["fed"]`가 실린다(사이트 규칙 `docs/resource-server-token-validation.md` T12·A4).
+- 관리 화면(`/<DJANGO_ADMIN_PATH>`), 대표 전용 클라이언트·스코프(`admin`·`editor`, 「일반 사용자 허용」이 꺼진 클라이언트의 `login` 등), 「내 계정」의 연결·해제는 **최근 비밀번호+TOTP**가 있어야 열린다. 소셜 세션이면 비밀번호+TOTP 화면(`/login?next=…`)으로 보낸 뒤 원래 곳으로 돌아온다.
 - 「최근」은 그 세션이 비밀번호+TOTP를 거친 뒤 `SESSION_AGE_SECONDS`(기본 7일) 안. 소셜 로그인은 이 표시를 지운다. 배포 직후에는 기존 세션에 표시가 없으므로 관리 화면에서 한 번 더 비밀번호+TOTP를 묻는다.
-- 소셜 세션 코드로 받은 리프레시 토큰은 갱신해도 `amr: ["fed"]`이고, 클라이언트가 더는 일반 사용자를 받지 않으면 `/token`에서 `invalid_grant`.
+- 소셜 세션 코드로 받은 리프레시 토큰은 갱신해도 `amr: ["fed"]`이고, 클라이언트의 「일반 사용자 허용」이 꺼지면 `/token`에서 `invalid_grant`.
 
 
 ## 14. sandcorp-kit(공용 Django 키트, #163)

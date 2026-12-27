@@ -151,8 +151,9 @@ def authorize(request: HttpRequest) -> HttpResponse:
         return redirect("/terms?" + urlencode({"next": request.get_full_path()}))
     client: Client = grant.request.client
     if is_weak_owner_session(request, client):
-        # The owner signed in with a social login (#100): only what a member could get.
-        # Anything more needs password + TOTP first; the login comes back here.
+        # The owner signed in with a social login (#100): only a member-level grant, narrower
+        # than what a member may get (`services.step_up`). Anything more needs password + TOTP
+        # first; the login comes back here.
         if not member_level(client, grant.scopes, grant.resource):
             return redirect("/login?" + urlencode({"next": request.get_full_path()}))
         grant.via_social = True

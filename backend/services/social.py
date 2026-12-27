@@ -17,7 +17,8 @@ live here.
   owner keeps its password + TOTP, so it may remove all). The owner's views ask for a recent
   password + TOTP first (`services.step_up`).
 - Social buttons show where `social_login_allowed(next)`: the login is for an `/authorize`
-  request of a client that allows members (spec 7). They also show with no app (#126, #138):
+  request whose client accepts members (spec 7, `members_may_sign_in`). They also show with no
+  app (#126, #138):
   any other `next` on this host but `/authorize` (`account_login_next`). That login has
   purpose "account" and signs into existing accounts only — a new identity gets no account
   (`create=False`); one whose verified email an account already has gets the same-email
@@ -41,11 +42,17 @@ from accounts.models import ExternalIdentity, Member
 from accounts.session import allows_get
 from adapters.clock import get_clock
 from adapters.randomness import get_randomness
-from oauth.models import Client
+from oauth.models import Client, Resource
 from services import audit
 from services.clients import find_client
 from services.locks import lock_account
-from services.members import ExternalProfile, IdentityTaken, create_member, is_member
+from services.members import (
+    ExternalProfile,
+    IdentityTaken,
+    client_accepts_members,
+    create_member,
+    is_member,
+)
 from services.social_providers import (
     AuthorizationRequest,
     SocialLoginFailed,
@@ -366,14 +373,30 @@ def authorize_client(next_url: str | None) -> Client | None:
 
 
 def social_login_allowed(next_url: str | None) -> bool:
-    """True when `next_url` is an `/authorize` request of an active client that allows
+    """True when `next_url` is an `/authorize` request of an active client that accepts
     members: only then may a person sign in (or up) with a social login."""
-    return members_may_sign_in(authorize_client(next_url))
+    return members_may_sign_in(authorize_client(next_url), next_url)
 
 
-def members_may_sign_in(app: Client | None) -> bool:
-    """`social_login_allowed` for the `authorize_client` already looked up."""
-    return app is not None and app.allows_members
+def members_may_sign_in(app: Client | None, next_url: str | None) -> bool:
+    """`social_login_allowed` for the `authorize_client` of `next_url`, already looked up."""
+    if app is None:
+        return False
+    if app.allows_members:
+        return True
+    asked = _asked_grant(next_url)
+    return asked is not None and client_accepts_members(app, *asked)
+
+
+def _asked_grant(next_url: str | None) -> tuple[list[str], Resource] | None:
+    """The scopes and the resource of the `/authorize` request `next_url`; None when either is
+    missing, repeated or unknown. Only the login screen reads this: /authorize decides."""
+    params = parse_qs(urlsplit(next_url or "").query, keep_blank_values=True)
+    scopes, resources = params.get("scope", []), params.get("resource", [])
+    if len(scopes) != 1 or len(resources) != 1:
+        return None
+    resource = Resource.objects.filter(url=resources[0]).first()
+    return None if resource is None else (scopes[0].split(), resource)
 
 
 def account_login_next(next_url: str | None) -> str | None:

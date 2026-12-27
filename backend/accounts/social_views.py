@@ -79,9 +79,9 @@ CANCELLED = frozenset({"access_denied", "consent_required", "interaction_require
 
 def social_login_target(next_url: str, app: Client | None) -> tuple[Purpose, str] | None:
     """The kind of social login a login screen for `next_url` (whose `authorize_client` is
-    `app`) offers, and where it lands: sign in (or up) for an app that allows members, sign in
+    `app`) offers, and where it lands: sign in (or up) for an app that accepts members, sign in
     to 「내 계정」 with no app (#126), or none."""
-    if members_may_sign_in(app):
+    if members_may_sign_in(app, next_url):
         return "login", next_url
     account_next = account_login_next(next_url)
     return ("account", account_next) if account_next else None

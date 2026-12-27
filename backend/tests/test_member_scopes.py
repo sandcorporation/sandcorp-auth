@@ -237,6 +237,7 @@ def _resource_form(resource: Resource, marks: dict[str, bool]) -> dict[str, str]
     form = {
         "name": resource.name,
         "url": resource.url,
+        "member_access": resource.member_access,
         "scopes-TOTAL_FORMS": str(len(scopes)),
         "scopes-INITIAL_FORMS": str(len(scopes)),
         "scopes-MIN_NUM_FORMS": "0",
