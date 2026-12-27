@@ -194,7 +194,11 @@ docker exec -it sandcorp-auth-web-1 python manage.py resources member-access --r
 
 ### 이전 이미지로 되돌리기(일반 사용자 판정)
 
-#237·#244의 배포 뒤에는 #236의 이미지(배포 B)로 되돌릴 수 있다(`ROLLBACK_SHA`, `docs/ops/offhost-build.md`). 되돌린 동안에는 사이트 리소스 없이 클라이언트를 만들지 않는다.
+#238·#245의 배포(D, 마이그레이션 `oauth.0028`·`0029`) 뒤에는 #237·#244의 이미지(배포 C)보다 앞선 이미지로는 되돌리지 않는다. 앞선 이미지는 지운 `allows_members` 칸을 읽는다. 배포 C의 이미지로는 되돌릴 수 있다(`ROLLBACK_SHA`, `docs/ops/offhost-build.md`).
+
+- `0028`이 `oauth_client_active_admin_has_site` 위반으로 멈춤: 이어지지 않은 활성 기밀·공개 클라이언트가 있다. 행과 칸은 그대로다. `manage clients site-resource`로 잇고 다시 배포한다.
+- `0028`이 기록 전에 끊김(다시 돌리면 `Duplicate check constraint name`): `SHOW CREATE TABLE oauth_client`에 제약이 있으면 새 이미지의 일회용 컨테이너(`docker run --rm --env-file <.env> <새 이미지>`)에서 `python manage.py migrate oauth 0028 --fake`.
+- `0029`가 기록 전에 끊김(다시 돌리면 `check that column/key exists`): 칸이 없으면 같은 방법으로 `migrate oauth 0029 --fake`.
 
 ### 감사 로그
 

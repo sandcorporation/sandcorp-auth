@@ -9,6 +9,7 @@ import pytest
 from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.operations import AddConstraint, RunSQL
 from django.utils import timezone
 
 from oauth.models import Client as OAuthClient
@@ -102,7 +103,21 @@ def test_machine_and_self_registered_clients_need_no_site_resource(
     assert OAuthClient.objects.get().site_resource is None
 
 
-# --- the migration -------------------------------------------------------------------------
+# --- the two migrations -------------------------------------------------------------------------
+
+
+def test_the_constraint_and_the_column_drop_are_separate_migrations_in_that_order() -> None:
+    loader = MigrationExecutor(connection).loader
+    constraint = loader.get_migration(*CONSTRAINED)
+    drop = loader.get_migration("oauth", "0029_drop_client_allows_members_column")
+
+    assert constraint.dependencies == [BEFORE]
+    [added] = constraint.operations
+    assert isinstance(added, AddConstraint) and added.constraint.name == CONSTRAINT
+
+    assert drop.dependencies == [CONSTRAINED]
+    [dropped] = drop.operations
+    assert isinstance(dropped, RunSQL)
 
 
 def oauth_client_columns() -> set[str]:
