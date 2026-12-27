@@ -448,6 +448,7 @@ def test_row_9_signed_out_person_signs_up_and_reaches_consent(
         "two scopes",
         "unknown resource",
         "no scope",
+        "empty scope",
     ],
 )
 def test_row_10_signed_out_login_screen_of_any_other_request_has_no_social_button(
@@ -466,6 +467,7 @@ def test_row_10_signed_out_login_screen_of_any_other_request_has_no_social_butto
         "two scopes": authorize_url(dcr_client) + "&scope=notes.admin",
         "unknown resource": authorize_url(dcr_client, resource="https://x.example.com/mcp"),
         "no scope": "/authorize?" + authorize_query(dcr_client, resource=NOTES, scope=None),
+        "empty scope": authorize_url(dcr_client, scope=""),
     }
     url = urls[target]
     use_https(client)
@@ -523,6 +525,13 @@ def test_command_turns_the_value_up_and_down_and_lists_it(db: None) -> None:
         {"resource": NOTES, "member_access": OUR_SITES, "previous": ALL_APPS},
         {"resource": NOTES, "member_access": CLOSED, "previous": OUR_SITES},
     ]
+
+
+def test_command_setting_the_current_value_records_no_audit(db: None) -> None:
+    Resource.objects.create(name="Notes", url=NOTES)
+    set_member_access(NOTES, ALL_APPS)
+    assert ALL_APPS in set_member_access(NOTES, ALL_APPS)
+    assert access_events() == [{"resource": NOTES, "member_access": ALL_APPS, "previous": CLOSED}]
 
 
 @pytest.mark.parametrize(

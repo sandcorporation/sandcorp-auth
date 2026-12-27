@@ -295,6 +295,8 @@ def set_resource_member_access(
     raises."""
     check_member_access(resource.url, access)
     previous = resource.member_access
+    if access == previous:
+        return
     Resource.objects.filter(pk=resource.pk).update(member_access=access)
     resource.member_access = access
     record_member_access_changed(resource, previous, actor=actor, ip=ip)

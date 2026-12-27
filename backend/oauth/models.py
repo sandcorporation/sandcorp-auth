@@ -208,7 +208,9 @@ class Client(ClientMixin, models.Model):  # type: ignore[misc]  # authlib has no
     registered_via = models.CharField(max_length=8, choices=Via.choices)
     created_at = models.DateTimeField()
     active = models.BooleanField(default=True)
-    # "Allows members" (ADR 0003): only then may a member's session get a code or a token here.
+    # "Allows members" (ADR 0003): a member's session may get a code or a token here. Off, it
+    # still may when this is a public client registered by DCR or CIMD asking only for scopes
+    # that a resource set to all AI apps opened (#231, `services.members.client_accepts_members`).
     allows_members = models.BooleanField(
         "일반 사용자 허용",
         default=False,
